@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from smart_cleanup.enrollment import enroll_reference_folder
+from smart_cleanup.faces import FaceObservation
+from smart_cleanup.people_store import PeopleStore
+
+
+class FakeEngine:
+    model_key = "people-store-test-v1"
+
+    def analyse(self, image_path: str | Path) -> tuple[FaceObservation, ...]:
+        path = Path(image_path)
+        embedding = (1.0, 0.0) if path.stem.startswith("one") else (0.0, 1.0)
+        return (FaceObservation((0.0, 0.0, 8.0, 8.0), 0.99, embedding),)
+
+
+class PeopleStoreTests(unittest.TestCase):
+    def test_protect_merge_and_ignore_clusters(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            Image.new("RGB", (16, 16), "red").save(root / "one.jpg")
+            Image.new("RGB", (16, 16), "blue").save(root / "two.jpg")
+            database = root / "state.sqlite3"
+            summary = enroll_reference_folder(root, database, FakeEngine())
+            store = PeopleStore(database)
+
+            clusters = store.list_clusters()
+            self.assertEqual(len(clusters), 2)
+            self.assertTrue(all(cluster.decision is None for cluster in clusters))
+
+            person_id = store.protect_clusters(
+                ["person-001", "person-002"], label="Family member"
+            )
+            self.assertGreater(person_id, 0)
+            protected = store.list_protected_people()
+            self.assertEqual(len(protected), 1)
+            self.assertEqual(protected[0].example_count, 2)
+            self.assertEqual(len(store.load_protected_embeddings()["Family member"]), 2)
+            self.assertTrue(
+                all(
+                    cluster.decision == "protected"
+                    for cluster in store.list_clusters(summary.enrollment_run_id)
+                )
+            )
+
+            store.ignore_clusters(["person-002"])
+            updated = {item.cluster_id: item for item in store.list_clusters()}
+            self.assertEqual(updated["person-002"].decision, "ignored")
+            self.assertEqual(store.list_protected_people()[0].example_count, 1)
+
+            replacement_id = store.protect_clusters(
+                ["person-001"], label="Updated person"
+            )
+            self.assertNotEqual(replacement_id, person_id)
+            people = store.list_protected_people()
+            self.assertEqual(len(people), 1)
+            self.assertEqual(people[0].label, "Updated person")
+            self.assertEqual(people[0].example_count, 1)
+
+    def test_unknown_cluster_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            database = Path(directory) / "state.sqlite3"
+            store = PeopleStore(database)
+            with self.assertRaises(ValueError):
+                store.protect_clusters(["missing"])
+
+
+if __name__ == "__main__":
+    unittest.main()

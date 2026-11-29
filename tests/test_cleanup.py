@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from smart_cleanup.cleanup import analyse_cleanup_folder
+from smart_cleanup.enrollment import enroll_reference_folder
+from smart_cleanup.faces import FaceObservation
+from smart_cleanup.people_store import PeopleStore
+
+
+class ColorFaceEngine:
+    model_key = "color-face-engine-v1"
+
+    def __init__(self) -> None:
+        self.calls: list[Path] = []
+
+    def analyse(self, image_path: str | Path) -> tuple[FaceObservation, ...]:
+        path = Path(image_path)
+        self.calls.append(path)
+        color = Image.open(path).convert("RGB").getpixel((0, 0))
+        if color[0] > 200 and color[1] < 50:
+            embedding = (1.0, 0.0, 0.0)
+        elif color[2] > 200 and color[0] < 50:
+            embedding = (0.0, 1.0, 0.0)
+        else:
+            return ()
+        return (FaceObservation((1.0, 1.0, 10.0, 10.0), 0.98, embedding),)
+
+
+class CleanupTests(unittest.TestCase):
+    def test_matches_protected_faces_and_only_suggests_exact_duplicate(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            family = reference / "family.png"
+            Image.new("RGB", (20, 20), "red").save(family)
+            family_copy = cleanup / "family-copy.png"
+            family_copy.write_bytes(family.read_bytes())
+            family_copy_2 = cleanup / "family-copy-2.png"
+            family_copy_2.write_bytes(family.read_bytes())
+            Image.new("RGB", (20, 20), "blue").save(cleanup / "stranger.png")
+            Image.new("RGB", (20, 20), "white").save(cleanup / "no-face.png")
+            database = root / "state.sqlite3"
+
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters(
+                [enrollment.clusters[0].cluster_id], label="Protected family"
+            )
+            engine = ColorFaceEngine()
+
+            summary = analyse_cleanup_folder(cleanup, database, engine)
+
+            self.assertEqual(summary.count("important"), 1)
+            self.assertEqual(summary.count("review"), 2)
+            self.assertEqual(summary.count("suggested_for_deletion"), 1)
+            self.assertGreater(summary.suggested_deletion_bytes, 0)
+            by_name = {item.image.path.name: item for item in summary.recommendations}
+            duplicate_categories = {
+                by_name["family-copy.png"].category,
+                by_name["family-copy-2.png"].category,
+            }
+            self.assertEqual(
+                duplicate_categories, {"important", "suggested_for_deletion"}
+            )
+            self.assertEqual(by_name["stranger.png"].category, "review")
+            self.assertEqual(by_name["no-face.png"].category, "review")
+            self.assertEqual(summary.analysed_images, 2)
+            self.assertEqual(summary.cached_images, 2)
+
+            with sqlite3.connect(database) as connection:
+                persisted = connection.execute(
+                    "SELECT COUNT(*) FROM cleanup_recommendations WHERE run_id = ?",
+                    (summary.cleanup_run_id,),
+                ).fetchone()[0]
+            self.assertEqual(persisted, 4)
+
+    def test_requires_at_least_one_protected_person(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            with self.assertRaisesRegex(ValueError, "no protected people"):
+                analyse_cleanup_folder(root, root / "state.sqlite3", ColorFaceEngine())
+
+    def test_rejects_protected_examples_from_a_different_model(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+            different_engine = ColorFaceEngine()
+            different_engine.model_key = "different-model-v2"
+
+            with self.assertRaisesRegex(ValueError, "no protected people"):
+                analyse_cleanup_folder(cleanup, database, different_engine)
+
+
+if __name__ == "__main__":
+    unittest.main()

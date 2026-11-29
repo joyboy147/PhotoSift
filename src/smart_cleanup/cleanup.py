@@ -1,0 +1,207 @@
+from __future__ import annotations
+
+import json
+import sqlite3
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Literal
+
+from smart_cleanup.database import ScanDatabase
+from smart_cleanup.duplicates import find_exact_duplicates
+from smart_cleanup.face_store import FaceCache
+from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
+from smart_cleanup.models import ImageRecord, ScanResult
+from smart_cleanup.people_store import PeopleStore
+from smart_cleanup.scanner import scan_folder
+
+
+RecommendationCategory = Literal[
+    "important", "review", "suggested_for_deletion"
+]
+
+
+@dataclass(frozen=True, slots=True)
+class ImageRecommendation:
+    image: ImageRecord
+    category: RecommendationCategory
+    face_count: int
+    best_match: FaceMatch | None
+    reasons: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class CleanupSummary:
+    scan_id: int
+    cleanup_run_id: int
+    result: ScanResult
+    recommendations: tuple[ImageRecommendation, ...]
+    analysed_images: int
+    cached_images: int
+
+    def count(self, category: RecommendationCategory) -> int:
+        return sum(item.category == category for item in self.recommendations)
+
+    @property
+    def suggested_deletion_bytes(self) -> int:
+        return sum(
+            item.image.size_bytes
+            for item in self.recommendations
+            if item.category == "suggested_for_deletion"
+        )
+
+
+def _strongest_match(
+    observations: tuple,
+    protected: dict[str, list[tuple[float, ...]]],
+    threshold: float,
+) -> FaceMatch | None:
+    matches = [
+        match
+        for observation in observations
+        if (match := best_protected_match(observation.embedding, protected, threshold))
+        is not None
+    ]
+    return max(matches, key=lambda item: item.similarity, default=None)
+
+
+def _persist_cleanup_run(
+    database_path: str | Path,
+    scan_id: int,
+    model_key: str,
+    match_threshold: float,
+    recommendations: tuple[ImageRecommendation, ...],
+) -> int:
+    database = ScanDatabase(database_path)
+    database.initialize()
+    with sqlite3.connect(database.path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        cursor = connection.execute(
+            """
+            INSERT INTO cleanup_analysis_runs(scan_id, model_key, match_threshold)
+            VALUES (?, ?, ?)
+            """,
+            (scan_id, model_key, match_threshold),
+        )
+        run_id = int(cursor.lastrowid)
+        connection.executemany(
+            """
+            INSERT INTO cleanup_recommendations(
+                run_id, absolute_path, content_hash, category, face_count,
+                best_person, best_similarity, reasons_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                (
+                    run_id,
+                    str(item.image.path),
+                    item.image.content_hash,
+                    item.category,
+                    item.face_count,
+                    None if item.best_match is None else item.best_match.cluster_id,
+                    None if item.best_match is None else item.best_match.similarity,
+                    json.dumps(item.reasons),
+                )
+                for item in recommendations
+            ),
+        )
+        return run_id
+
+
+def analyse_cleanup_folder(
+    folder: str | Path,
+    database_path: str | Path,
+    engine: FaceEngine,
+    *,
+    match_threshold: float = 0.45,
+) -> CleanupSummary:
+    if not -1.0 <= match_threshold <= 1.0:
+        raise ValueError("match threshold must be between -1 and 1")
+    protected = PeopleStore(database_path).load_protected_embeddings(engine.model_key)
+    if not protected:
+        raise ValueError("no protected people exist; confirm reference clusters first")
+
+    result = scan_folder(folder, role="cleanup")
+    scan_id = ScanDatabase(database_path).save_scan(
+        result.root, result.role, result.images, result.failures
+    )
+    cache = FaceCache(database_path)
+    analysed_images = 0
+    cached_images = 0
+    recommendations: list[ImageRecommendation] = []
+
+    for image in result.images:
+        observations = cache.load(image.content_hash, engine.model_key)
+        if observations is None:
+            observations = engine.analyse(image.path)
+            cache.save(image.content_hash, engine.model_key, observations)
+            analysed_images += 1
+        else:
+            cached_images += 1
+
+        best_match = _strongest_match(observations, protected, match_threshold)
+        if best_match is not None and best_match.is_confident:
+            category: RecommendationCategory = "important"
+            reasons = (
+                f"Protected person match: {best_match.cluster_id}",
+                f"Match similarity: {best_match.similarity:.3f}",
+            )
+        elif observations:
+            category = "review"
+            if best_match is None:
+                reasons = ("Face detected, but no protected examples are available",)
+            else:
+                reasons = (
+                    "Face detected, but protected-person match is uncertain",
+                    f"Best similarity: {best_match.similarity:.3f}",
+                )
+        else:
+            category = "review"
+            reasons = ("No face detected; absence of a protected face is not a deletion reason",)
+
+        recommendations.append(
+            ImageRecommendation(
+                image=image,
+                category=category,
+                face_count=len(observations),
+                best_match=best_match,
+                reasons=reasons,
+            )
+        )
+
+    by_path = {item.image.path: index for index, item in enumerate(recommendations)}
+    for duplicate_group in find_exact_duplicates(result.images):
+        keeper = min(duplicate_group.files, key=lambda item: str(item.path))
+        keeper_index = by_path[keeper.path]
+        keeper_recommendation = recommendations[keeper_index]
+        recommendations[keeper_index] = replace(
+            keeper_recommendation,
+            reasons=keeper_recommendation.reasons
+            + (f"Retained copy for {len(duplicate_group.files)} exact duplicates",),
+        )
+        for duplicate in duplicate_group.files:
+            if duplicate.path == keeper.path:
+                continue
+            index = by_path[duplicate.path]
+            prior = recommendations[index]
+            recommendations[index] = replace(
+                prior,
+                category="suggested_for_deletion",
+                reasons=(
+                    "Exact duplicate",
+                    f"Retained copy: {keeper.path}",
+                ),
+            )
+
+    ordered = tuple(sorted(recommendations, key=lambda item: str(item.image.path)))
+    cleanup_run_id = _persist_cleanup_run(
+        database_path, scan_id, engine.model_key, match_threshold, ordered
+    )
+    return CleanupSummary(
+        scan_id=scan_id,
+        cleanup_run_id=cleanup_run_id,
+        result=result,
+        recommendations=ordered,
+        analysed_images=analysed_images,
+        cached_images=cached_images,
+    )
+

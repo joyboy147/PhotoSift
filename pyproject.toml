@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "smart-image-cleanup"
+version = "0.1.0"
+description = "Privacy-first desktop image cleanup assistant"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "Pillow>=11",
+    "numpy>=2",
+    "opencv-python-headless>=4.10",
+]
+
+[project.scripts]
+smart-cleanup = "smart_cleanup.cli:main"
+smart-cleanup-gui = "smart_cleanup.gui:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+

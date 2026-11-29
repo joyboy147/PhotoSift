@@ -1,0 +1,46 @@
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from smart_cleanup.faces import FaceMatch
+from smart_cleanup.gui import format_bytes, recommendation_values
+from smart_cleanup.cleanup import ImageRecommendation
+from smart_cleanup.models import ImageRecord
+
+
+class GuiHelperTests(unittest.TestCase):
+    def test_formats_recommendation_for_table(self) -> None:
+        image = ImageRecord(
+            path=Path("/tmp/photo.jpg"),
+            root=Path("/tmp"),
+            role="cleanup",
+            size_bytes=2048,
+            modified_ns=0,
+            width=20,
+            height=20,
+            image_format="JPEG",
+            content_hash="abc",
+        )
+        recommendation = ImageRecommendation(
+            image=image,
+            category="important",
+            face_count=1,
+            best_match=FaceMatch("Family", 0.8765, True),
+            reasons=("Protected person match",),
+        )
+
+        values = recommendation_values(recommendation)
+
+        self.assertEqual(values[0], "Important")
+        self.assertEqual(values[1], "photo.jpg")
+        self.assertEqual(values[3], "Family (0.876)")
+        self.assertEqual(values[4], "2.0 KiB")
+
+    def test_formats_bytes(self) -> None:
+        self.assertEqual(format_bytes(0), "0.0 B")
+        self.assertEqual(format_bytes(1024 * 1024), "1.0 MiB")
+
+
+if __name__ == "__main__":
+    unittest.main()

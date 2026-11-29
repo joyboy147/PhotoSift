@@ -1,0 +1,335 @@
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from smart_cleanup.service import AnalysisSummary, analyse_folder
+from smart_cleanup.runtime import recommended_profile
+from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
+from smart_cleanup.faces import OpenCvFaceEngine
+from smart_cleanup.people_store import PeopleStore
+from smart_cleanup.cleanup import CleanupSummary, analyse_cleanup_folder
+from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+
+
+def _format_bytes(value: int) -> str:
+    amount = float(value)
+    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
+        if amount < 1024 or unit == "TiB":
+            return f"{amount:.1f} {unit}"
+        amount /= 1024
+    raise AssertionError("unreachable")
+
+
+def _as_dict(summary: AnalysisSummary) -> dict[str, Any]:
+    return {
+        "scan_id": summary.scan_id,
+        "root": str(summary.result.root),
+        "role": summary.result.role,
+        "image_count": len(summary.result.images),
+        "failure_count": len(summary.result.failures),
+        "total_bytes": summary.total_bytes,
+        "recoverable_duplicate_bytes": summary.recoverable_duplicate_bytes,
+        "duplicate_groups": [
+            {
+                "content_hash": group.content_hash,
+                "recoverable_bytes": group.recoverable_bytes,
+                "files": [str(image.path) for image in group.files],
+            }
+            for group in summary.duplicates
+        ],
+        "failures": [
+            {"path": str(failure.path), "reason": failure.reason}
+            for failure in summary.result.failures
+        ],
+    }
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="smart-cleanup")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    scan = commands.add_parser("scan", help="scan a folder without modifying it")
+    scan.add_argument("folder", type=Path)
+    scan.add_argument(
+        "--role", choices=("cleanup", "reference"), default="cleanup"
+    )
+    scan.add_argument(
+        "--database",
+        type=Path,
+        default=Path("smart_cleanup.sqlite3"),
+        help="SQLite result path (default: ./smart_cleanup.sqlite3)",
+    )
+    scan.add_argument("--json", action="store_true", help="emit JSON")
+    enroll = commands.add_parser(
+        "enroll", help="detect and cluster people in a reference folder"
+    )
+    enroll.add_argument("folder", type=Path)
+    enroll.add_argument(
+        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+    )
+    enroll.add_argument(
+        "--detector-model",
+        type=Path,
+        default=DEFAULT_DETECTOR_MODEL,
+    )
+    enroll.add_argument(
+        "--recognizer-model",
+        type=Path,
+        default=DEFAULT_RECOGNIZER_MODEL,
+    )
+    enroll.add_argument(
+        "--similarity-threshold", type=float, default=0.45
+    )
+    enroll.add_argument("--json", action="store_true", help="emit JSON")
+    clusters = commands.add_parser(
+        "clusters", help="list or confirm clusters from the latest enrolment"
+    )
+    clusters.add_argument(
+        "action", choices=("list", "protect", "ignore")
+    )
+    clusters.add_argument("cluster_ids", nargs="*")
+    clusters.add_argument(
+        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+    )
+    clusters.add_argument("--run-id", type=int)
+    clusters.add_argument(
+        "--label", help="optional label when protecting one or more clusters"
+    )
+    clusters.add_argument("--json", action="store_true", help="emit JSON")
+    cleanup = commands.add_parser(
+        "cleanup", help="match a cleanup folder against protected people"
+    )
+    cleanup.add_argument("folder", type=Path)
+    cleanup.add_argument(
+        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+    )
+    cleanup.add_argument(
+        "--detector-model",
+        type=Path,
+        default=DEFAULT_DETECTOR_MODEL,
+    )
+    cleanup.add_argument(
+        "--recognizer-model",
+        type=Path,
+        default=DEFAULT_RECOGNIZER_MODEL,
+    )
+    cleanup.add_argument("--match-threshold", type=float, default=0.45)
+    cleanup.add_argument("--json", action="store_true", help="emit JSON")
+    commands.add_parser("doctor", help="show the CPU-first runtime configuration")
+    return parser
+
+
+def _enrollment_dict(summary: EnrollmentSummary) -> dict[str, Any]:
+    return {
+        "scan_id": summary.scan_id,
+        "enrollment_run_id": summary.enrollment_run_id,
+        "root": str(summary.result.root),
+        "image_count": len(summary.result.images),
+        "face_count": summary.face_count,
+        "cluster_count": len(summary.clusters),
+        "analysed_images": summary.analysed_images,
+        "cached_images": summary.cached_images,
+        "clusters": [
+            {
+                "cluster_id": cluster.cluster_id,
+                "face_count": len(cluster.samples),
+                "representative_image": str(cluster.representative.image.path),
+                "members": [
+                    {
+                        "image": str(sample.image.path),
+                        "face_index": sample.face_index,
+                        "confidence": sample.observation.confidence,
+                    }
+                    for sample in cluster.samples
+                ],
+            }
+            for cluster in summary.clusters
+        ],
+        "failures": [
+            {"path": str(failure.path), "reason": failure.reason}
+            for failure in summary.result.failures
+        ],
+    }
+
+
+def _cleanup_dict(summary: CleanupSummary) -> dict[str, Any]:
+    return {
+        "scan_id": summary.scan_id,
+        "cleanup_run_id": summary.cleanup_run_id,
+        "root": str(summary.result.root),
+        "image_count": len(summary.result.images),
+        "important_count": summary.count("important"),
+        "review_count": summary.count("review"),
+        "suggested_for_deletion_count": summary.count("suggested_for_deletion"),
+        "suggested_deletion_bytes": summary.suggested_deletion_bytes,
+        "analysed_images": summary.analysed_images,
+        "cached_images": summary.cached_images,
+        "recommendations": [
+            {
+                "path": str(item.image.path),
+                "category": item.category,
+                "size_bytes": item.image.size_bytes,
+                "face_count": item.face_count,
+                "best_match": None
+                if item.best_match is None
+                else {
+                    "person": item.best_match.cluster_id,
+                    "similarity": item.best_match.similarity,
+                    "confident": item.best_match.is_confident,
+                },
+                "reasons": list(item.reasons),
+            }
+            for item in summary.recommendations
+        ],
+        "failures": [
+            {"path": str(item.path), "reason": item.reason}
+            for item in summary.result.failures
+        ],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = _build_parser().parse_args(argv)
+    if arguments.command == "doctor":
+        print(json.dumps(recommended_profile().as_dict(), indent=2))
+        return 0
+    if arguments.command == "clusters":
+        store = PeopleStore(arguments.database)
+        try:
+            if arguments.action == "protect":
+                person_id = store.protect_clusters(
+                    arguments.cluster_ids,
+                    run_id=arguments.run_id,
+                    label=arguments.label,
+                )
+                print(f"Protected person #{person_id} created.")
+            elif arguments.action == "ignore":
+                store.ignore_clusters(
+                    arguments.cluster_ids, run_id=arguments.run_id
+                )
+                print("Selected clusters marked ignored.")
+            elif arguments.cluster_ids:
+                raise ValueError("cluster IDs are not accepted with the list action")
+        except ValueError as error:
+            print(f"Error: {error}")
+            return 2
+
+        clusters = store.list_clusters(arguments.run_id)
+        if arguments.json:
+            print(
+                json.dumps(
+                    [
+                        {
+                            "run_id": item.run_id,
+                            "cluster_id": item.cluster_id,
+                            "representative_image": str(item.representative_path),
+                            "face_count": item.face_count,
+                            "decision": item.decision,
+                            "person_id": item.person_id,
+                            "person_label": item.person_label,
+                        }
+                        for item in clusters
+                    ],
+                    indent=2,
+                )
+            )
+        else:
+            if not clusters:
+                print("No enrolment clusters found.")
+            for item in clusters:
+                state = item.decision or "review"
+                person = f" -> person #{item.person_id}" if item.person_id else ""
+                print(
+                    f"{item.cluster_id}: {item.face_count} face(s), "
+                    f"{state}{person}, {item.representative_path}"
+                )
+        return 0
+    if arguments.command == "cleanup":
+        try:
+            engine = OpenCvFaceEngine(
+                arguments.detector_model, arguments.recognizer_model
+            )
+            summary = analyse_cleanup_folder(
+                arguments.folder,
+                arguments.database,
+                engine,
+                match_threshold=arguments.match_threshold,
+            )
+        except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError, RuntimeError) as error:
+            print(f"Error: {error}")
+            return 2
+        data = _cleanup_dict(summary)
+        if arguments.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"Cleanup scan #{summary.cleanup_run_id}: {summary.result.root}")
+            print(f"Images: {len(summary.result.images)}")
+            print(f"Important: {summary.count('important')}")
+            print(f"Review: {summary.count('review')}")
+            print(
+                "Suggested for deletion: "
+                f"{summary.count('suggested_for_deletion')} "
+                f"({_format_bytes(summary.suggested_deletion_bytes)})"
+            )
+            print(f"Newly analysed images: {summary.analysed_images}")
+            print(f"Cached images: {summary.cached_images}")
+            print("No files were moved or deleted.")
+        return 0
+    if arguments.command == "enroll":
+        try:
+            engine = OpenCvFaceEngine(
+                arguments.detector_model, arguments.recognizer_model
+            )
+            summary = enroll_reference_folder(
+                arguments.folder,
+                arguments.database,
+                engine,
+                similarity_threshold=arguments.similarity_threshold,
+            )
+        except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError, RuntimeError) as error:
+            print(f"Error: {error}")
+            return 2
+
+        data = _enrollment_dict(summary)
+        if arguments.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"Reference scan #{summary.scan_id}: {summary.result.root}")
+            print(f"Images: {len(summary.result.images)}")
+            print(f"Faces: {summary.face_count}")
+            print(f"Anonymous person clusters: {len(summary.clusters)}")
+            print(f"Newly analysed images: {summary.analysed_images}")
+            print(f"Cached images: {summary.cached_images}")
+            print("Review these clusters in the future confirmation interface.")
+        return 0
+    if arguments.command != "scan":
+        raise AssertionError("unreachable")
+
+    try:
+        summary = analyse_folder(
+            arguments.folder,
+            arguments.database,
+            role=arguments.role,
+        )
+    except (FileNotFoundError, NotADirectoryError, PermissionError) as error:
+        print(f"Error: {error}")
+        return 2
+
+    if arguments.json:
+        print(json.dumps(_as_dict(summary), indent=2))
+        return 0
+
+    print(f"Scan #{summary.scan_id}: {summary.result.root}")
+    print(f"Role: {summary.result.role}")
+    print(f"Images: {len(summary.result.images)} ({_format_bytes(summary.total_bytes)})")
+    print(f"Unreadable/invalid: {len(summary.result.failures)}")
+    print(f"Exact duplicate groups: {len(summary.duplicates)}")
+    print(
+        "Potential duplicate savings: "
+        f"{_format_bytes(summary.recoverable_duplicate_bytes)}"
+    )
+    return 0
+

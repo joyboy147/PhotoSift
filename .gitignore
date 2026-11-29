@@ -1,0 +1,38 @@
+# Python bytecode and caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Packaging and test output
+build/
+dist/
+*.egg-info/
+.coverage
+htmlcov/
+
+# IDE and operating-system files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Local application data and generated artifacts
+*.db
+*.sqlite
+*.sqlite3
+cache/
+thumbnails/
+logs/
+
+# Local ML models and private test media
+models/*.onnx
+models/*.bin
+private_data/
+test_photos/

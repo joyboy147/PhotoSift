@@ -1,0 +1,332 @@
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from smart_cleanup.database import ScanDatabase
+from smart_cleanup.face_store import _decode_embedding
+from smart_cleanup.faces import Embedding
+
+if TYPE_CHECKING:
+    from smart_cleanup.enrollment import PersonCluster
+
+
+@dataclass(frozen=True, slots=True)
+class SavedCluster:
+    run_id: int
+    cluster_id: str
+    representative_path: Path
+    face_count: int
+    decision: str | None
+    person_id: int | None
+    person_label: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ProtectedPerson:
+    person_id: int
+    label: str | None
+    example_count: int
+
+
+class PeopleStore:
+    def __init__(self, database_path: str | Path) -> None:
+        self.database = ScanDatabase(database_path)
+        self.database.initialize()
+
+    def save_enrollment(
+        self,
+        scan_id: int,
+        model_key: str,
+        similarity_threshold: float,
+        clusters: Sequence[PersonCluster],
+    ) -> int:
+        with sqlite3.connect(self.database.path) as connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            cursor = connection.execute(
+                """
+                INSERT INTO enrollment_runs(scan_id, model_key, similarity_threshold)
+                VALUES (?, ?, ?)
+                """,
+                (scan_id, model_key, similarity_threshold),
+            )
+            run_id = int(cursor.lastrowid)
+            for cluster in clusters:
+                connection.execute(
+                    """
+                    INSERT INTO enrollment_clusters(
+                        run_id, cluster_id, representative_path, face_count
+                    ) VALUES (?, ?, ?, ?)
+                    """,
+                    (
+                        run_id,
+                        cluster.cluster_id,
+                        str(cluster.representative.image.path),
+                        len(cluster.samples),
+                    ),
+                )
+                connection.executemany(
+                    """
+                    INSERT INTO enrollment_cluster_members(
+                        run_id, cluster_id, content_hash, face_index,
+                        absolute_path, confidence
+                    ) VALUES (?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        (
+                            run_id,
+                            cluster.cluster_id,
+                            sample.image.content_hash,
+                            sample.face_index,
+                            str(sample.image.path),
+                            sample.observation.confidence,
+                        )
+                        for sample in cluster.samples
+                    ),
+                )
+            return run_id
+
+    def latest_run_id(self) -> int | None:
+        with sqlite3.connect(self.database.path) as connection:
+            row = connection.execute("SELECT MAX(id) FROM enrollment_runs").fetchone()
+        return None if row is None or row[0] is None else int(row[0])
+
+    def list_clusters(self, run_id: int | None = None) -> tuple[SavedCluster, ...]:
+        selected_run = run_id if run_id is not None else self.latest_run_id()
+        if selected_run is None:
+            return ()
+        with sqlite3.connect(self.database.path) as connection:
+            rows = connection.execute(
+                """
+                SELECT c.run_id, c.cluster_id, c.representative_path, c.face_count,
+                       d.decision, d.person_id, p.label
+                FROM enrollment_clusters AS c
+                LEFT JOIN cluster_decisions AS d
+                    ON d.run_id = c.run_id AND d.cluster_id = c.cluster_id
+                LEFT JOIN protected_people AS p ON p.id = d.person_id
+                WHERE c.run_id = ?
+                ORDER BY c.cluster_id
+                """,
+                (selected_run,),
+            ).fetchall()
+        return tuple(
+            SavedCluster(
+                run_id=int(row[0]),
+                cluster_id=str(row[1]),
+                representative_path=Path(row[2]),
+                face_count=int(row[3]),
+                decision=None if row[4] is None else str(row[4]),
+                person_id=None if row[5] is None else int(row[5]),
+                person_label=None if row[6] is None else str(row[6]),
+            )
+            for row in rows
+        )
+
+    def protect_clusters(
+        self,
+        cluster_ids: Sequence[str],
+        *,
+        run_id: int | None = None,
+        label: str | None = None,
+    ) -> int:
+        if not cluster_ids:
+            raise ValueError("at least one cluster must be selected")
+        selected_run = run_id if run_id is not None else self.latest_run_id()
+        if selected_run is None:
+            raise ValueError("no enrollment run exists")
+
+        with sqlite3.connect(self.database.path) as connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            placeholders = ",".join("?" for _ in cluster_ids)
+            rows = connection.execute(
+                f"""
+                SELECT cluster_id FROM enrollment_clusters
+                WHERE run_id = ? AND cluster_id IN ({placeholders})
+                """,
+                (selected_run, *cluster_ids),
+            ).fetchall()
+            found = {str(row[0]) for row in rows}
+            missing = sorted(set(cluster_ids) - found)
+            if missing:
+                raise ValueError(f"unknown clusters: {', '.join(missing)}")
+
+            cursor = connection.execute(
+                "INSERT INTO protected_people(label) VALUES (?)", (label,)
+            )
+            person_id = int(cursor.lastrowid)
+            model_key_row = connection.execute(
+                "SELECT model_key FROM enrollment_runs WHERE id = ?", (selected_run,)
+            ).fetchone()
+            assert model_key_row is not None
+            model_key = str(model_key_row[0])
+
+            for cluster_id in dict.fromkeys(cluster_ids):
+                previous = connection.execute(
+                    """
+                    SELECT person_id FROM cluster_decisions
+                    WHERE run_id = ? AND cluster_id = ?
+                    """,
+                    (selected_run, cluster_id),
+                ).fetchone()
+                if previous is not None and previous[0] is not None:
+                    connection.execute(
+                        """
+                        DELETE FROM protected_face_examples
+                        WHERE person_id = ? AND model_key = ?
+                          AND (content_hash, face_index) IN (
+                            SELECT content_hash, face_index
+                            FROM enrollment_cluster_members
+                            WHERE run_id = ? AND cluster_id = ?
+                        )
+                        """,
+                        (int(previous[0]), model_key, selected_run, cluster_id),
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO cluster_decisions(
+                        run_id, cluster_id, decision, person_id
+                    ) VALUES (?, ?, 'protected', ?)
+                    ON CONFLICT(run_id, cluster_id) DO UPDATE SET
+                        decision='protected',
+                        person_id=excluded.person_id,
+                        updated_at=CURRENT_TIMESTAMP
+                    """,
+                    (selected_run, cluster_id, person_id),
+                )
+                connection.execute(
+                    """
+                    INSERT OR IGNORE INTO protected_face_examples(
+                        person_id, content_hash, model_key, face_index
+                    )
+                    SELECT ?, content_hash, ?, face_index
+                    FROM enrollment_cluster_members
+                    WHERE run_id = ? AND cluster_id = ?
+                    """,
+                    (person_id, model_key, selected_run, cluster_id),
+                )
+            connection.execute(
+                """
+                DELETE FROM protected_people
+                WHERE id NOT IN (
+                    SELECT DISTINCT person_id FROM protected_face_examples
+                )
+                """
+            )
+            return person_id
+
+    def ignore_clusters(
+        self, cluster_ids: Sequence[str], *, run_id: int | None = None
+    ) -> None:
+        if not cluster_ids:
+            raise ValueError("at least one cluster must be selected")
+        selected_run = run_id if run_id is not None else self.latest_run_id()
+        if selected_run is None:
+            raise ValueError("no enrollment run exists")
+        with sqlite3.connect(self.database.path) as connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            model_key_row = connection.execute(
+                "SELECT model_key FROM enrollment_runs WHERE id = ?", (selected_run,)
+            ).fetchone()
+            assert model_key_row is not None
+            model_key = str(model_key_row[0])
+            known = {
+                str(row[0])
+                for row in connection.execute(
+                    "SELECT cluster_id FROM enrollment_clusters WHERE run_id = ?",
+                    (selected_run,),
+                )
+            }
+            missing = sorted(set(cluster_ids) - known)
+            if missing:
+                raise ValueError(f"unknown clusters: {', '.join(missing)}")
+            for cluster_id in dict.fromkeys(cluster_ids):
+                previous = connection.execute(
+                    """
+                    SELECT person_id FROM cluster_decisions
+                    WHERE run_id = ? AND cluster_id = ?
+                    """,
+                    (selected_run, cluster_id),
+                ).fetchone()
+                if previous is not None and previous[0] is not None:
+                    connection.execute(
+                        """
+                        DELETE FROM protected_face_examples
+                        WHERE person_id = ? AND model_key = ?
+                          AND (content_hash, face_index) IN (
+                            SELECT content_hash, face_index
+                            FROM enrollment_cluster_members
+                            WHERE run_id = ? AND cluster_id = ?
+                        )
+                        """,
+                        (int(previous[0]), model_key, selected_run, cluster_id),
+                    )
+                connection.execute(
+                    """
+                    INSERT INTO cluster_decisions(run_id, cluster_id, decision, person_id)
+                    VALUES (?, ?, 'ignored', NULL)
+                    ON CONFLICT(run_id, cluster_id) DO UPDATE SET
+                        decision='ignored',
+                        person_id=NULL,
+                        updated_at=CURRENT_TIMESTAMP
+                    """,
+                    (selected_run, cluster_id),
+                )
+            connection.execute(
+                """
+                DELETE FROM protected_people
+                WHERE id NOT IN (
+                    SELECT DISTINCT person_id FROM protected_face_examples
+                )
+                """
+            )
+
+    def list_protected_people(self) -> tuple[ProtectedPerson, ...]:
+        with sqlite3.connect(self.database.path) as connection:
+            rows = connection.execute(
+                """
+                SELECT p.id, p.label, COUNT(e.face_index)
+                FROM protected_people AS p
+                LEFT JOIN protected_face_examples AS e ON e.person_id = p.id
+                GROUP BY p.id, p.label
+                HAVING COUNT(e.face_index) > 0
+                ORDER BY p.id
+                """
+            ).fetchall()
+        return tuple(
+            ProtectedPerson(
+                person_id=int(row[0]),
+                label=None if row[1] is None else str(row[1]),
+                example_count=int(row[2]),
+            )
+            for row in rows
+        )
+
+    def load_protected_embeddings(
+        self, model_key: str | None = None
+    ) -> dict[str, list[Embedding]]:
+        with sqlite3.connect(self.database.path) as connection:
+            rows = connection.execute(
+                """
+                SELECT p.id, p.label, o.embedding_dimensions, o.embedding
+                FROM protected_people AS p
+                JOIN protected_face_examples AS e ON e.person_id = p.id
+                JOIN face_observations AS o
+                  ON o.content_hash = e.content_hash
+                 AND o.model_key = e.model_key
+                 AND o.face_index = e.face_index
+                WHERE (? IS NULL OR e.model_key = ?)
+                ORDER BY p.id, e.content_hash, e.face_index
+                """,
+                (model_key, model_key),
+            ).fetchall()
+        protected: dict[str, list[Embedding]] = {}
+        for person_id, label, dimensions, data in rows:
+            key = str(label) if label else f"person-{int(person_id):03d}"
+            protected.setdefault(key, []).append(
+                _decode_embedding(data, int(dimensions))
+            )
+        return protected
+
