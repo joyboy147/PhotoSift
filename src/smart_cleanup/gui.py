@@ -16,6 +16,7 @@ from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 from smart_cleanup.decisions import DecisionStore, UserDecision
+from smart_cleanup.deletion import DeletionPlan, build_deletion_plan, record_dry_run
 
 
 def format_bytes(value: int) -> str:
@@ -297,6 +298,10 @@ class SmartCleanupApp:
             actions, text="Clear decision", command=self._clear_cleanup_decision
         )
         self.clear_decision_button.pack(side="right", padx=8)
+        self.plan_button = ttk.Button(
+            actions, text="Preview deletion plan", command=self._start_deletion_plan
+        )
+        self.plan_button.pack(side="right", padx=8)
 
     def _choose_database(self) -> None:
         selected = filedialog.asksaveasfilename(
@@ -574,6 +579,91 @@ class SmartCleanupApp:
             )
         )
 
+    def _start_deletion_plan(self) -> None:
+        folder = self.cleanup_var.get().strip()
+        if not folder:
+            messagebox.showwarning("Cleanup folder required", "Select a cleanup folder.")
+            return
+        database = self.database_var.get().strip()
+
+        def create_plan() -> tuple[DeletionPlan, int]:
+            plan = build_deletion_plan(folder, database)
+            operation_id = record_dry_run(plan, database)
+            return plan, operation_id
+
+        self._run_background(create_plan, self._show_deletion_plan)
+
+    def _show_deletion_plan(self, result: tuple[DeletionPlan, int]) -> None:
+        plan, operation_id = result
+        window = tk.Toplevel(self.root)
+        window.title(f"Deletion plan — dry run #{operation_id}")
+        window.geometry("960x540")
+        window.transient(self.root)
+
+        summary = ttk.Frame(window, padding=10)
+        summary.pack(fill="x")
+        eligibility = "PASS" if plan.can_execute else "BLOCKED"
+        ttk.Label(
+            summary,
+            text=(
+                f"{len(plan.items)} selected · {format_bytes(plan.total_bytes)} · "
+                f"{plan.warning_count} warnings · {plan.blocker_count} blockers · "
+                f"Safety audit: {eligibility}"
+            ),
+        ).pack(side="left")
+
+        footer = ttk.Frame(window, padding=10)
+        footer.pack(side="bottom", fill="x")
+        ttk.Label(
+            footer,
+            text="Dry run only. This screen cannot move or delete files.",
+            foreground="#8a3d00",
+        ).pack(side="left")
+        ttk.Button(footer, text="Close", command=window.destroy).pack(side="right")
+
+        columns = ("category", "size", "issues", "path")
+        tree = ttk.Treeview(window, columns=columns, show="tree headings")
+        tree.heading("#0", text="Status")
+        tree.heading("category", text="Recommendation")
+        tree.heading("size", text="Size")
+        tree.heading("issues", text="Safety findings")
+        tree.heading("path", text="Path")
+        tree.column("#0", width=85, stretch=False)
+        tree.column("category", width=155, stretch=False)
+        tree.column("size", width=80, stretch=False)
+        tree.column("issues", width=360)
+        tree.column("path", width=400)
+        tree.tag_configure("pass", background="#e7f6e7")
+        tree.tag_configure("warning", background="#fff8dd")
+        tree.tag_configure("blocker", background="#fde9e7")
+        for index, item in enumerate(plan.items):
+            if item.has_blocker:
+                status = "Blocker"
+                tag = "blocker"
+            elif item.issues:
+                status = "Warning"
+                tag = "warning"
+            else:
+                status = "Pass"
+                tag = "pass"
+            tree.insert(
+                "",
+                "end",
+                iid=str(index),
+                text=status,
+                values=(
+                    (item.recommendation_category or "unknown").replace("_", " ").title(),
+                    format_bytes(item.image.size_bytes),
+                    "; ".join(issue.message for issue in item.issues) or "No issues",
+                    str(item.image.path),
+                ),
+                tags=(tag,),
+            )
+        scrollbar = ttk.Scrollbar(window, orient="vertical", command=tree.yview)
+        tree.configure(yscrollcommand=scrollbar.set)
+        tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=(0, 10))
+        scrollbar.pack(side="left", fill="y", pady=(0, 10))
+
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         state = "disabled" if busy else "normal"
@@ -586,6 +676,7 @@ class SmartCleanupApp:
             self.review_button,
             self.delete_select_button,
             self.clear_decision_button,
+            self.plan_button,
         ):
             button.configure(state=state)
 

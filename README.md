@@ -97,6 +97,19 @@ filters, recommendation reasons, selected-image previews, exact-duplicate
 comparison, and persistent Keep/Review/Delete selections. It deliberately does
 not execute deletion yet.
 
+Preview a deletion safety audit from the command line:
+
+```bash
+.venv/bin/smart-cleanup deletion-plan /path/to/cleanup/folder \
+  --database smart_cleanup.sqlite3
+```
+
+The GUI's **Preview deletion plan** action shows the same audit. It verifies
+current content hashes, blocks plans that select every identical copy, warns for
+protected-person and manual Review selections, and records the dry run in
+SQLite. The recycle-bin implementation exists behind this safety layer but is
+not exposed through the GUI or CLI yet.
+
 Face recognition uses a lightweight detector plus an embedding model. A GPU is
 not required. Model binaries are kept outside Git and their paths are supplied
 through the application configuration. Face embeddings and matches are cached

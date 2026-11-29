@@ -12,6 +12,7 @@ dependencies = [
     "Pillow>=11",
     "numpy>=2",
     "opencv-python-headless>=4.10",
+    "Send2Trash>=1.8",
 ]
 
 [project.scripts]

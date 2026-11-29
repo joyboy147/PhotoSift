@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from PIL import Image
+
+from smart_cleanup.database import ScanDatabase
+from smart_cleanup.decisions import DecisionStore
+from smart_cleanup.deletion import build_deletion_plan, move_plan_to_trash, record_dry_run
+from smart_cleanup.scanner import scan_folder
+
+
+def seed_recommendations(root: Path, database: Path, category_by_name: dict[str, str]) -> None:
+    result = scan_folder(root, role="cleanup")
+    scan_id = ScanDatabase(database).save_scan(
+        result.root, result.role, result.images, result.failures
+    )
+    with sqlite3.connect(database) as connection:
+        cursor = connection.execute(
+            """
+            INSERT INTO cleanup_analysis_runs(scan_id, model_key, match_threshold)
+            VALUES (?, 'test-model', 0.45)
+            """,
+            (scan_id,),
+        )
+        run_id = int(cursor.lastrowid)
+        connection.executemany(
+            """
+            INSERT INTO cleanup_recommendations(
+                run_id, absolute_path, content_hash, category, face_count,
+                reasons_json
+            ) VALUES (?, ?, ?, ?, 0, '[]')
+            """,
+            (
+                (
+                    run_id,
+                    str(image.path),
+                    image.content_hash,
+                    category_by_name[image.path.name],
+                )
+                for image in result.images
+            ),
+        )
+
+
+class DeletionPlanTests(unittest.TestCase):
+    def test_exact_duplicate_plan_retains_one_copy_and_records_dry_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "a.png"
+            second = root / "b.png"
+            Image.new("RGB", (20, 20), "red").save(first)
+            second.write_bytes(first.read_bytes())
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root,
+                database,
+                {"a.png": "important", "b.png": "suggested_for_deletion"},
+            )
+            images = {item.path.name: item for item in scan_folder(root).images}
+            DecisionStore(database).set(images["b.png"], "delete")
+
+            plan = build_deletion_plan(root, database)
+
+            self.assertTrue(plan.can_execute)
+            self.assertEqual(len(plan.items), 1)
+            self.assertEqual(plan.blocker_count, 0)
+            operation_id = record_dry_run(plan, database)
+            self.assertGreater(operation_id, 0)
+            self.assertTrue(first.exists())
+            self.assertTrue(second.exists())
+
+    def test_selecting_every_duplicate_copy_is_blocked(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "a.png"
+            second = root / "b.png"
+            Image.new("RGB", (20, 20), "red").save(first)
+            second.write_bytes(first.read_bytes())
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root,
+                database,
+                {"a.png": "important", "b.png": "suggested_for_deletion"},
+            )
+            images = scan_folder(root).images
+            store = DecisionStore(database)
+            for item in images:
+                store.set(item, "delete")
+
+            plan = build_deletion_plan(root, database)
+
+            self.assertFalse(plan.can_execute)
+            self.assertGreaterEqual(plan.blocker_count, 2)
+
+    def test_trash_execution_revalidates_hash_and_is_audited(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "a.png"
+            second = root / "b.png"
+            Image.new("RGB", (20, 20), "red").save(first)
+            second.write_bytes(first.read_bytes())
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root,
+                database,
+                {"a.png": "important", "b.png": "suggested_for_deletion"},
+            )
+            selected = next(
+                item for item in scan_folder(root).images if item.path.name == "b.png"
+            )
+            DecisionStore(database).set(selected, "delete")
+            plan = build_deletion_plan(root, database)
+            moved: list[str] = []
+
+            result = move_plan_to_trash(plan, database, trash=moved.append)
+
+            self.assertEqual(moved, [str(second)])
+            self.assertEqual(result.trashed, (second,))
+            with sqlite3.connect(database) as connection:
+                mode, status = connection.execute(
+                    "SELECT mode, status FROM deletion_operations WHERE id = ?",
+                    (result.operation_id,),
+                ).fetchone()
+            self.assertEqual((mode, status), ("trash", "completed"))
+
+
+if __name__ == "__main__":
+    unittest.main()

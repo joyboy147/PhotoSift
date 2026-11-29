@@ -156,6 +156,24 @@ CREATE TABLE IF NOT EXISTS file_decisions (
     updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (absolute_path, content_hash)
 );
+
+CREATE TABLE IF NOT EXISTS deletion_operations (
+    id INTEGER PRIMARY KEY,
+    cleanup_root TEXT NOT NULL,
+    mode TEXT NOT NULL CHECK (mode IN ('dry_run', 'trash')),
+    status TEXT NOT NULL CHECK (status IN ('completed', 'partial', 'failed')),
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS deletion_operation_items (
+    operation_id INTEGER NOT NULL REFERENCES deletion_operations(id) ON DELETE CASCADE,
+    absolute_path TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    size_bytes INTEGER NOT NULL,
+    outcome TEXT NOT NULL CHECK (outcome IN ('planned', 'trashed', 'failed')),
+    message TEXT,
+    PRIMARY KEY (operation_id, absolute_path)
+);
 """
 
 

@@ -12,6 +12,7 @@ from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.cleanup import CleanupSummary, analyse_cleanup_folder
 from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+from smart_cleanup.deletion import build_deletion_plan, record_dry_run
 
 
 def _format_bytes(value: int) -> str:
@@ -118,6 +119,14 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     cleanup.add_argument("--match-threshold", type=float, default=0.45)
     cleanup.add_argument("--json", action="store_true", help="emit JSON")
+    deletion_plan = commands.add_parser(
+        "deletion-plan", help="audit selected files without deleting them"
+    )
+    deletion_plan.add_argument("folder", type=Path)
+    deletion_plan.add_argument(
+        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+    )
+    deletion_plan.add_argument("--json", action="store_true", help="emit JSON")
     commands.add_parser("doctor", help="show the CPU-first runtime configuration")
     return parser
 
@@ -280,6 +289,45 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Newly analysed images: {summary.analysed_images}")
             print(f"Cached images: {summary.cached_images}")
             print("No files were moved or deleted.")
+        return 0
+    if arguments.command == "deletion-plan":
+        try:
+            plan = build_deletion_plan(arguments.folder, arguments.database)
+            operation_id = record_dry_run(plan, arguments.database)
+        except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError) as error:
+            print(f"Error: {error}")
+            return 2
+        data = {
+            "operation_id": operation_id,
+            "cleanup_root": str(plan.cleanup_root),
+            "file_count": len(plan.items),
+            "total_bytes": plan.total_bytes,
+            "warning_count": plan.warning_count,
+            "blocker_count": plan.blocker_count,
+            "can_execute": plan.can_execute,
+            "items": [
+                {
+                    "path": str(item.image.path),
+                    "size_bytes": item.image.size_bytes,
+                    "category": item.recommendation_category,
+                    "issues": [
+                        {"severity": issue.severity, "message": issue.message}
+                        for issue in item.issues
+                    ],
+                }
+                for item in plan.items
+            ],
+        }
+        if arguments.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"Dry-run operation #{operation_id}")
+            print(f"Selected files: {len(plan.items)}")
+            print(f"Selected size: {_format_bytes(plan.total_bytes)}")
+            print(f"Warnings: {plan.warning_count}")
+            print(f"Blockers: {plan.blocker_count}")
+            print(f"Eligible for future trash action: {'yes' if plan.can_execute else 'no'}")
+            print("Dry run only: no files were moved or deleted.")
         return 0
     if arguments.command == "enroll":
         try:
