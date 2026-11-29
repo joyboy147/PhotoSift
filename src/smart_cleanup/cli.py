@@ -86,6 +86,8 @@ def _build_parser() -> argparse.ArgumentParser:
     enroll.add_argument(
         "--similarity-threshold", type=float, default=0.45
     )
+    enroll.add_argument("--face-threshold", type=float, default=0.92)
+    enroll.add_argument("--min-face-size", type=int, default=16)
     enroll.add_argument("--json", action="store_true", help="emit JSON")
     clusters = commands.add_parser(
         "clusters", help="list or confirm clusters from the latest enrolment"
@@ -120,6 +122,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_RECOGNIZER_MODEL,
     )
     cleanup.add_argument("--match-threshold", type=float, default=0.45)
+    cleanup.add_argument("--face-threshold", type=float, default=0.92)
+    cleanup.add_argument("--min-face-size", type=int, default=16)
     cleanup.add_argument("--text-model", type=Path, default=DEFAULT_TEXT_MODEL)
     cleanup.add_argument("--json", action="store_true", help="emit JSON")
     deletion_plan = commands.add_parser(
@@ -141,6 +145,7 @@ def _enrollment_dict(summary: EnrollmentSummary) -> dict[str, Any]:
         "root": str(summary.result.root),
         "image_count": len(summary.result.images),
         "face_count": summary.face_count,
+        "images_with_faces": summary.images_with_faces,
         "cluster_count": len(summary.clusters),
         "analysed_images": summary.analysed_images,
         "cached_images": summary.cached_images,
@@ -266,7 +271,10 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "cleanup":
         try:
             engine = OpenCvFaceEngine(
-                arguments.detector_model, arguments.recognizer_model
+                arguments.detector_model,
+                arguments.recognizer_model,
+                detection_threshold=arguments.face_threshold,
+                min_face_size=arguments.min_face_size,
             )
             summary = analyse_cleanup_folder(
                 arguments.folder,
@@ -337,7 +345,10 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "enroll":
         try:
             engine = OpenCvFaceEngine(
-                arguments.detector_model, arguments.recognizer_model
+                arguments.detector_model,
+                arguments.recognizer_model,
+                detection_threshold=arguments.face_threshold,
+                min_face_size=arguments.min_face_size,
             )
             summary = enroll_reference_folder(
                 arguments.folder,
@@ -355,6 +366,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(f"Reference scan #{summary.scan_id}: {summary.result.root}")
             print(f"Images: {len(summary.result.images)}")
+            print(f"Images with detected faces: {summary.images_with_faces}")
             print(f"Faces: {summary.face_count}")
             print(f"Anonymous person clusters: {len(summary.clusters)}")
             print(f"Newly analysed images: {summary.analysed_images}")

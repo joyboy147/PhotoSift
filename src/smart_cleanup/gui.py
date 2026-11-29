@@ -70,6 +70,8 @@ class SmartCleanupApp:
         self.cluster_status_var = tk.StringVar(value="Enrol a reference folder to begin.")
         self.cleanup_status_var = tk.StringVar(value="No cleanup analysis has run.")
         self.category_filter_var = tk.StringVar(value="All")
+        self.face_threshold_var = tk.DoubleVar(value=0.92)
+        self.min_face_size_var = tk.IntVar(value=16)
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
         self._busy = False
         self._cluster_items: dict[str, SavedCluster] = {}
@@ -89,11 +91,37 @@ class SmartCleanupApp:
         configuration.pack(fill="x")
         ttk.Label(configuration, text="Database").grid(row=0, column=0, sticky="w")
         ttk.Entry(configuration, textvariable=self.database_var).grid(
-            row=0, column=1, sticky="ew", padx=8
+            row=0, column=1, columnspan=3, sticky="ew", padx=8
         )
         ttk.Button(configuration, text="Browse…", command=self._choose_database).grid(
-            row=0, column=2
+            row=0, column=4
         )
+        ttk.Label(configuration, text="Face confidence").grid(
+            row=1, column=0, sticky="w", pady=(8, 0)
+        )
+        ttk.Spinbox(
+            configuration,
+            from_=0.80,
+            to=0.99,
+            increment=0.01,
+            textvariable=self.face_threshold_var,
+            width=8,
+        ).grid(row=1, column=1, sticky="w", padx=8, pady=(8, 0))
+        ttk.Label(configuration, text="Minimum face size (pixels)").grid(
+            row=1, column=2, sticky="e", padx=(12, 0), pady=(8, 0)
+        )
+        ttk.Spinbox(
+            configuration,
+            from_=10,
+            to=80,
+            increment=2,
+            textvariable=self.min_face_size_var,
+            width=8,
+        ).grid(row=1, column=3, sticky="w", padx=8, pady=(8, 0))
+        ttk.Label(
+            configuration,
+            text="Balanced defaults: lower confidence/size finds more faces but may add false detections.",
+        ).grid(row=1, column=4, sticky="w", padx=(8, 0), pady=(8, 0))
         configuration.columnconfigure(1, weight=1)
 
         notebook = ttk.Notebook(outer)
@@ -337,7 +365,18 @@ class SmartCleanupApp:
             self.cleanup_var.set(selected)
 
     def _face_engine(self) -> OpenCvFaceEngine:
-        return OpenCvFaceEngine(DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL)
+        threshold = float(self.face_threshold_var.get())
+        min_size = int(self.min_face_size_var.get())
+        if not 0.5 <= threshold <= 0.99:
+            raise ValueError("face confidence must be between 0.50 and 0.99")
+        if not 10 <= min_size <= 200:
+            raise ValueError("minimum face size must be between 10 and 200 pixels")
+        return OpenCvFaceEngine(
+            DEFAULT_DETECTOR_MODEL,
+            DEFAULT_RECOGNIZER_MODEL,
+            detection_threshold=threshold,
+            min_face_size=min_size,
+        )
 
     def _start_enrollment(self) -> None:
         folder = self.reference_var.get().strip()
@@ -354,6 +393,7 @@ class SmartCleanupApp:
     def _enrollment_finished(self, summary: EnrollmentSummary) -> None:
         self.cluster_status_var.set(
             f"Run #{summary.enrollment_run_id}: {len(summary.result.images)} images, "
+            f"faces found in {summary.images_with_faces}/{len(summary.result.images)} images, "
             f"{summary.face_count} faces, {len(summary.clusters)} clusters; "
             f"{summary.cached_images} cached."
         )

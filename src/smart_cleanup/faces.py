@@ -79,9 +79,9 @@ class OpenCvFaceEngine:
         recognizer_model: str | Path,
         *,
         max_inference_edge: int = 1280,
-        detection_threshold: float = 0.95,
+        detection_threshold: float = 0.92,
         nms_threshold: float = 0.25,
-        min_face_size: int = 24,
+        min_face_size: int = 16,
     ) -> None:
         if max_inference_edge < 320:
             raise ValueError("max_inference_edge must be at least 320")

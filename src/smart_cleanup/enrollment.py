@@ -48,6 +48,16 @@ class EnrollmentSummary:
     def face_count(self) -> int:
         return sum(len(cluster.samples) for cluster in self.clusters)
 
+    @property
+    def images_with_faces(self) -> int:
+        return len(
+            {
+                sample.image.path
+                for cluster in self.clusters
+                for sample in cluster.samples
+            }
+        )
+
 
 def _normalized_mean(embeddings: list[Embedding]) -> Embedding:
     dimensions = len(embeddings[0])

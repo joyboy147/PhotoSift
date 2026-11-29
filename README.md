@@ -113,8 +113,9 @@ system recycle bin only after rebuilding the audit, requiring separate warning
 acknowledgement, and requiring an exact typed file-count phrase. File hashes are
 checked again immediately before each move, and every outcome is audited.
 
-Face detection uses a stricter confidence threshold, rejects tiny detections,
-and removes overlapping duplicate boxes. Cleanup analysis also uses a local
+Face detection uses a balanced confidence threshold, rejects tiny detections,
+and removes overlapping duplicate boxes. Confidence and minimum face size are
+adjustable in the GUI and CLI; changing either requires re-enrolment. Cleanup analysis also uses a local
 PP-OCR text detector: high-confidence coloured text graphics without a protected
 person can be Suggested for deletion, while white document-like images remain
 Review. These are still recommendations requiring user confirmation.

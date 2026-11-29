@@ -58,6 +58,7 @@ class EnrollmentTests(unittest.TestCase):
         self.assertEqual(first.analysed_images, 4)
         self.assertEqual(first.cached_images, 0)
         self.assertEqual(first.face_count, 3)
+        self.assertEqual(first.images_with_faces, 3)
         self.assertEqual(len(first.clusters), 2)
         self.assertEqual(sorted(len(cluster.samples) for cluster in first.clusters), [1, 2])
 
