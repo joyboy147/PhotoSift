@@ -23,16 +23,39 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+secrets*
+
 # Local application data and generated artifacts
 *.db
+*.db-*
 *.sqlite
+*.sqlite-*
 *.sqlite3
+*.sqlite3-*
 cache/
+.cache/
 thumbnails/
 logs/
+*.log
+
+# Private or generated datasets
+data/
+datasets/
+private_data/
+test_photos/
+reference_photos/
+cleanup_photos/
+user_data/
 
 # Local ML models and private test media
 models/*.onnx
 models/*.bin
-private_data/
-test_photos/
