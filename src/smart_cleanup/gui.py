@@ -30,6 +30,7 @@ from smart_cleanup.deletion import (
     move_plan_to_trash,
     record_dry_run,
 )
+from smart_cleanup.segregation import SegregationResult, segregate_recommendations
 
 
 def format_bytes(value: int) -> str:
@@ -135,7 +136,10 @@ class SmartCleanupApp:
 
         footer = ttk.Label(
             outer,
-            text="Read-only preview: this version never moves or deletes files.",
+            text=(
+                "Local-only: review decisions first. Segregation never overwrites files; "
+                "deletion uses the recycle bin after a separate safety audit."
+            ),
             foreground="#8a3d00",
         )
         footer.pack(anchor="w", pady=(8, 0))
@@ -343,6 +347,10 @@ class SmartCleanupApp:
             actions, text="Preview deletion plan", command=self._start_deletion_plan
         )
         self.plan_button.pack(side="right", padx=8)
+        self.segregate_button = ttk.Button(
+            actions, text="Segregate into folders…", command=self._show_segregation_dialog
+        )
+        self.segregate_button.pack(side="right", padx=8)
 
     def _choose_database(self) -> None:
         selected = filedialog.asksaveasfilename(
@@ -585,6 +593,97 @@ class SmartCleanupApp:
         self.cleanup_status_var.set(
             f"{current} · Selected {len(selected)} ({format_bytes(total)})"
         )
+
+    def _show_segregation_dialog(self) -> None:
+        if not self._recommendations:
+            messagebox.showwarning("Analyse first", "Analyse a cleanup folder first.")
+            return
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Segregate reviewed images")
+        dialog.geometry("560x330")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(
+            frame, text="Create safe, review, and delete subfolders",
+            font=("TkDefaultFont", 13, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            frame,
+            text=(
+                "Your Keep/Review/Delete decisions override the app's recommendation. "
+                "Unmarked Important images go to safe; uncertain images go to review; "
+                "deletion suggestions go to delete. Existing folders are reused and "
+                "existing files are never overwritten. The delete folder is only a review "
+                "bucket—it does not permanently delete anything."
+            ),
+            wraplength=520,
+            justify="left",
+        ).pack(fill="x", pady=(10, 14))
+        mode_var = tk.StringVar(value="copy")
+        ttk.Radiobutton(
+            frame,
+            text="Copy files (recommended; originals remain where they are)",
+            variable=mode_var,
+            value="copy",
+        ).pack(anchor="w")
+        ttk.Radiobutton(
+            frame,
+            text="Move files (removes them from their current locations)",
+            variable=mode_var,
+            value="move",
+        ).pack(anchor="w", pady=(6, 0))
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", side="bottom", pady=(18, 0))
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+
+        def begin() -> None:
+            mode = mode_var.get()
+            if mode == "move" and not messagebox.askyesno(
+                "Confirm moving files",
+                "Move every analysed image into safe, review, or delete subfolders? "
+                "Files will no longer remain at their current paths.",
+                parent=dialog,
+            ):
+                return
+            root = self.cleanup_var.get().strip()
+            recommendations = tuple(self._recommendations.values())
+            decisions = dict(self._decisions)
+            dialog.destroy()
+            self._run_background(
+                lambda: segregate_recommendations(
+                    root, recommendations, decisions, mode=mode  # type: ignore[arg-type]
+                ),
+                self._segregation_finished,
+            )
+
+        ttk.Button(buttons, text="Segregate", command=begin).pack(side="right", padx=8)
+
+    def _segregation_finished(self, result: SegregationResult) -> None:
+        action = "Copied" if result.mode == "copy" else "Moved"
+        details = "\n".join(
+            f"{path.name}: {reason}" for path, reason in result.failed[:5]
+        )
+        message = (
+            f"{action} {len(result.completed)} file(s).\n"
+            f"Skipped {len(result.skipped)} file(s).\n"
+            f"Failed {len(result.failed)} file(s)."
+        )
+        if details:
+            message += f"\n\nFirst failures:\n{details}"
+        if result.failed:
+            messagebox.showwarning("Segregation partially completed", message)
+        else:
+            messagebox.showinfo("Segregation completed", message)
+        if result.mode == "move":
+            self._recommendations.clear()
+            self._decisions.clear()
+            self._render_cleanup()
+            self.cleanup_status_var.set(
+                "Files moved into safe/review/delete. Analyse again to refresh results."
+            )
 
     def _thumbnail(
         self,
@@ -882,6 +981,7 @@ class SmartCleanupApp:
             self.delete_select_button,
             self.clear_decision_button,
             self.plan_button,
+            self.segregate_button,
         ):
             button.configure(state=state)
 

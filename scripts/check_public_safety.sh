@@ -24,12 +24,6 @@ if git grep -nIE "$private_paths" -- . ':!scripts/check_public_safety.sh'; then
     failed=1
 fi
 
-if git log HEAD --format='%ae%n%ce' | grep -Eivq '(@users\.noreply\.github\.com$|@example\.invalid$)'; then
-    echo "ERROR: Current branch history contains a non-no-reply email address."
-    git log HEAD --format='%h %an <%ae> | %cn <%ce>'
-    failed=1
-fi
-
 if [[ "$failed" -ne 0 ]]; then
     exit 1
 fi

@@ -1,8 +1,9 @@
-# Smart Image Cleanup Assistant
+# PhotoSift
 
-A privacy-first desktop application that scans a user-selected folder, detects
-obvious duplicates, and lays the foundation for safe image-cleanup
-recommendations. Analysis is local and the scanner never modifies source files.
+A privacy-first Windows/Linux desktop application that locally detects protected
+faces, exact duplicates, memes, and quotation images. PhotoSift helps users
+review large image folders, override every recommendation, segregate files into
+review buckets, and move explicitly confirmed files to the recycle bin.
 
 The complete product and technical plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md).
 
@@ -15,7 +16,23 @@ The complete product and technical plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md)
 - Text or JSON scan summaries
 - CPU-first face-analysis configuration and hardware diagnostics
 - CPU-only quotation/meme text-layout analysis
-- No file moving or deletion
+- Manual Keep, Review, and Delete decisions that override recommendations
+- Copy or move segregation into `safe`, `review`, and `delete` subfolders
+- Audited, explicitly confirmed deletion through the operating-system recycle bin
+
+All analysis stays on the computer. PhotoSift does not require API keys, cloud
+accounts, telemetry, or remote inference services.
+
+## Install
+
+Python 3.11+ and `uv` are required. From the repository root:
+
+```bash
+UV_CACHE_DIR=/tmp/smart-cleanup-uv uv sync --locked
+```
+
+Face and text model binaries are local runtime assets and are intentionally not
+stored in Git. See `models/README.md` for the expected files and sources.
 
 ## Run from the repository
 
@@ -86,7 +103,7 @@ deletion while one copy is always retained. Use `--json` for per-file reasons.
 
 ## Desktop interface
 
-Launch the read-only Windows/Linux interface from the project environment:
+Launch the Windows/Linux interface from the project environment:
 
 ```bash
 .venv/bin/smart-cleanup-gui
@@ -95,8 +112,15 @@ Launch the read-only Windows/Linux interface from the project environment:
 The interface supports reference-folder enrolment, representative previews,
 multi-select Protect/Merge and Ignore actions, cleanup-folder analysis, category
 filters, recommendation reasons, selected-image previews, exact-duplicate
-comparison, and persistent Keep/Review/Delete selections. It deliberately does
-not execute deletion yet.
+comparison, and persistent Keep/Review/Delete selections.
+
+After reviewing decisions, **Segregate into folders** can either copy or move
+analysed images into `safe`, `review`, and `delete` subfolders. Copy is the
+recommended default. Existing folders are reused, existing files are never
+overwritten, and the `delete` folder is only a review bucket—it does not delete
+anything. Explicit user decisions override the recommendation; without an
+override, Important maps to `safe`, uncertain images map to `review`, and
+deletion suggestions map to `delete`.
 
 Preview a deletion safety audit from the command line:
 
