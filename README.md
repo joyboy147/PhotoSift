@@ -107,8 +107,10 @@ Preview a deletion safety audit from the command line:
 The GUI's **Preview deletion plan** action shows the same audit. It verifies
 current content hashes, blocks plans that select every identical copy, warns for
 protected-person and manual Review selections, and records the dry run in
-SQLite. The recycle-bin implementation exists behind this safety layer but is
-not exposed through the GUI or CLI yet.
+SQLite. If the plan passes, the GUI can move the selected files to the operating
+system recycle bin only after rebuilding the audit, requiring separate warning
+acknowledgement, and requiring an exact typed file-count phrase. File hashes are
+checked again immediately before each move, and every outcome is audited.
 
 Face recognition uses a lightweight detector plus an embedding model. A GPU is
 not required. Model binaries are kept outside Git and their paths are supplied

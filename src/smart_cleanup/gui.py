@@ -16,7 +16,15 @@ from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 from smart_cleanup.decisions import DecisionStore, UserDecision
-from smart_cleanup.deletion import DeletionPlan, build_deletion_plan, record_dry_run
+from smart_cleanup.deletion import (
+    DeletionPlan,
+    TrashResult,
+    build_deletion_plan,
+    confirmation_matches,
+    confirmation_phrase,
+    move_plan_to_trash,
+    record_dry_run,
+)
 
 
 def format_bytes(value: int) -> str:
@@ -616,10 +624,18 @@ class SmartCleanupApp:
         footer.pack(side="bottom", fill="x")
         ttk.Label(
             footer,
-            text="Dry run only. This screen cannot move or delete files.",
+            text="Files can only be moved to the OS recycle bin after a fresh audit and typed confirmation.",
             foreground="#8a3d00",
         ).pack(side="left")
         ttk.Button(footer, text="Close", command=window.destroy).pack(side="right")
+        trash_button = ttk.Button(
+            footer,
+            text="Move to Recycle Bin…",
+            command=lambda: self._refresh_plan_for_trash(plan, window),
+        )
+        trash_button.pack(side="right", padx=8)
+        if not plan.can_execute:
+            trash_button.configure(state="disabled")
 
         columns = ("category", "size", "issues", "path")
         tree = ttk.Treeview(window, columns=columns, show="tree headings")
@@ -663,6 +679,121 @@ class SmartCleanupApp:
         tree.configure(yscrollcommand=scrollbar.set)
         tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=(0, 10))
         scrollbar.pack(side="left", fill="y", pady=(0, 10))
+
+    def _refresh_plan_for_trash(
+        self, displayed_plan: DeletionPlan, plan_window: tk.Toplevel
+    ) -> None:
+        database = self.database_var.get().strip()
+        expected = {
+            (item.image.path, item.image.content_hash) for item in displayed_plan.items
+        }
+
+        def refresh() -> DeletionPlan:
+            fresh = build_deletion_plan(displayed_plan.cleanup_root, database)
+            current = {(item.image.path, item.image.content_hash) for item in fresh.items}
+            if current != expected:
+                raise ValueError(
+                    "The selected files changed after this plan was displayed. "
+                    "Close it and preview a new plan."
+                )
+            if not fresh.can_execute:
+                raise ValueError("The refreshed safety audit contains blockers.")
+            return fresh
+
+        self._run_background(
+            refresh, lambda fresh: self._show_trash_confirmation(fresh, plan_window)
+        )
+
+    def _show_trash_confirmation(
+        self, plan: DeletionPlan, plan_window: tk.Toplevel
+    ) -> None:
+        dialog = tk.Toplevel(self.root)
+        dialog.title("Confirm recycle-bin operation")
+        dialog.geometry("560x360")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+
+        phrase = confirmation_phrase(len(plan.items))
+        ttk.Label(
+            frame,
+            text="Final safety confirmation",
+            font=("TkDefaultFont", 13, "bold"),
+        ).pack(anchor="w")
+        ttk.Label(
+            frame,
+            text=(
+                f"{len(plan.items)} file(s), {format_bytes(plan.total_bytes)}, "
+                f"{plan.warning_count} warning(s).\n\n"
+                "Files will be moved to the operating system recycle bin, not permanently deleted. "
+                "The app cannot guarantee that every filesystem supports restoration."
+            ),
+            wraplength=520,
+            justify="left",
+        ).pack(fill="x", pady=(10, 14))
+
+        acknowledge_var = tk.BooleanVar(value=plan.warning_count == 0)
+        acknowledge = ttk.Checkbutton(
+            frame,
+            text="I reviewed and accept every warning in this plan.",
+            variable=acknowledge_var,
+        )
+        acknowledge.pack(anchor="w")
+        if plan.warning_count == 0:
+            acknowledge.configure(state="disabled")
+
+        ttk.Label(frame, text=f"Type exactly: {phrase}").pack(anchor="w", pady=(16, 4))
+        typed_var = tk.StringVar()
+        entry = ttk.Entry(frame, textvariable=typed_var)
+        entry.pack(fill="x")
+        entry.focus_set()
+
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", side="bottom", pady=(18, 0))
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+        confirm = ttk.Button(buttons, text="Move to Recycle Bin", state="disabled")
+        confirm.pack(side="right", padx=8)
+
+        def update_state(*_args: object) -> None:
+            enabled = confirmation_matches(typed_var.get(), len(plan.items)) and bool(
+                acknowledge_var.get()
+            )
+            confirm.configure(state="normal" if enabled else "disabled")
+
+        def execute() -> None:
+            allow_warnings = bool(acknowledge_var.get())
+            dialog.destroy()
+            database = self.database_var.get().strip()
+            self._run_background(
+                lambda: move_plan_to_trash(
+                    plan, database, allow_warnings=allow_warnings
+                ),
+                lambda result: self._trash_finished(result, plan_window),
+            )
+
+        typed_var.trace_add("write", update_state)
+        acknowledge_var.trace_add("write", update_state)
+        confirm.configure(command=execute)
+
+    def _trash_finished(
+        self, result: TrashResult, plan_window: tk.Toplevel
+    ) -> None:
+        if plan_window.winfo_exists():
+            plan_window.destroy()
+        if result.failed:
+            details = "\n".join(f"{path.name}: {reason}" for path, reason in result.failed)
+            messagebox.showwarning(
+                "Recycle-bin operation partially completed",
+                f"Moved {len(result.trashed)} file(s).\n"
+                f"Failed {len(result.failed)} file(s):\n{details}",
+            )
+        else:
+            messagebox.showinfo(
+                "Files moved to recycle bin",
+                f"Moved {len(result.trashed)} file(s). Audit #{result.operation_id} was saved.",
+            )
+        self._start_cleanup()
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy

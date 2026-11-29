@@ -66,6 +66,17 @@ class TrashResult:
     failed: tuple[tuple[Path, str], ...]
 
 
+def confirmation_phrase(file_count: int) -> str:
+    if file_count < 1:
+        raise ValueError("confirmation requires at least one file")
+    noun = "FILE" if file_count == 1 else "FILES"
+    return f"MOVE {file_count} {noun}"
+
+
+def confirmation_matches(value: str, file_count: int) -> bool:
+    return value == confirmation_phrase(file_count)
+
+
 def _latest_recommendations(
     database_path: str | Path, root: Path
 ) -> dict[tuple[Path, str], str]:
@@ -207,6 +218,12 @@ def move_plan_to_trash(
     allow_warnings: bool = False,
     trash: Callable[[str], None] | None = None,
 ) -> TrashResult:
+    fresh_plan = build_deletion_plan(plan.cleanup_root, database_path)
+    expected = {(item.image.path, item.image.content_hash) for item in plan.items}
+    current = {(item.image.path, item.image.content_hash) for item in fresh_plan.items}
+    if current != expected:
+        raise ValueError("selected files changed; review a fresh deletion plan")
+    plan = fresh_plan
     if not plan.can_execute:
         raise ValueError("deletion plan has blockers or contains no files")
     if plan.warning_count and not allow_warnings:
@@ -220,9 +237,36 @@ def move_plan_to_trash(
 
     database = ScanDatabase(database_path)
     database.initialize()
+    with sqlite3.connect(database.path) as connection:
+        connection.execute("PRAGMA foreign_keys = ON")
+        cursor = connection.execute(
+            """
+            INSERT INTO deletion_operations(cleanup_root, mode, status)
+            VALUES (?, 'trash', 'failed')
+            """,
+            (str(plan.cleanup_root),),
+        )
+        operation_id = int(cursor.lastrowid)
+        connection.executemany(
+            """
+            INSERT INTO deletion_operation_items(
+                operation_id, absolute_path, content_hash, size_bytes,
+                outcome, message
+            ) VALUES (?, ?, ?, ?, 'planned', 'Awaiting recycle-bin operation')
+            """,
+            (
+                (
+                    operation_id,
+                    str(item.image.path),
+                    item.image.content_hash,
+                    item.image.size_bytes,
+                )
+                for item in plan.items
+            ),
+        )
+
     trashed: list[Path] = []
     failed: list[tuple[Path, str]] = []
-    outcomes: list[tuple[DeletionPlanItem, str, str | None]] = []
     for item in plan.items:
         path = item.image.path
         try:
@@ -235,40 +279,34 @@ def move_plan_to_trash(
         except Exception as error:
             message = str(error)
             failed.append((path, message))
-            outcomes.append((item, "failed", message))
+            outcome = "failed"
         else:
             trashed.append(path)
-            outcomes.append((item, "trashed", None))
+            outcome = "trashed"
+            message = None
+        with sqlite3.connect(database.path) as connection:
+            connection.execute(
+                """
+                UPDATE deletion_operation_items
+                SET outcome = ?, message = ?
+                WHERE operation_id = ? AND absolute_path = ?
+                """,
+                (outcome, message, operation_id, str(path)),
+            )
+            if outcome == "trashed":
+                connection.execute(
+                    """
+                    DELETE FROM file_decisions
+                    WHERE absolute_path = ? AND content_hash = ?
+                    """,
+                    (str(path), item.image.content_hash),
+                )
 
     status = "completed" if not failed else "partial" if trashed else "failed"
     with sqlite3.connect(database.path) as connection:
-        connection.execute("PRAGMA foreign_keys = ON")
-        cursor = connection.execute(
-            """
-            INSERT INTO deletion_operations(cleanup_root, mode, status)
-            VALUES (?, 'trash', ?)
-            """,
-            (str(plan.cleanup_root), status),
-        )
-        operation_id = int(cursor.lastrowid)
-        connection.executemany(
-            """
-            INSERT INTO deletion_operation_items(
-                operation_id, absolute_path, content_hash, size_bytes,
-                outcome, message
-            ) VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (
-                (
-                    operation_id,
-                    str(item.image.path),
-                    item.image.content_hash,
-                    item.image.size_bytes,
-                    outcome,
-                    message,
-                )
-                for item, outcome, message in outcomes
-            ),
+        connection.execute(
+            "UPDATE deletion_operations SET status = ? WHERE id = ?",
+            (status, operation_id),
         )
     return TrashResult(
         operation_id=operation_id,

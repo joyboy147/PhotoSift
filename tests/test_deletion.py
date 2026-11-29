@@ -9,7 +9,13 @@ from PIL import Image
 
 from smart_cleanup.database import ScanDatabase
 from smart_cleanup.decisions import DecisionStore
-from smart_cleanup.deletion import build_deletion_plan, move_plan_to_trash, record_dry_run
+from smart_cleanup.deletion import (
+    build_deletion_plan,
+    confirmation_matches,
+    confirmation_phrase,
+    move_plan_to_trash,
+    record_dry_run,
+)
 from smart_cleanup.scanner import scan_folder
 
 
@@ -126,6 +132,37 @@ class DeletionPlanTests(unittest.TestCase):
                     (result.operation_id,),
                 ).fetchone()
             self.assertEqual((mode, status), ("trash", "completed"))
+            self.assertEqual(DecisionStore(database).load([selected]), {})
+
+    def test_confirmation_phrase_is_exact_and_counted(self) -> None:
+        self.assertEqual(confirmation_phrase(1), "MOVE 1 FILE")
+        self.assertEqual(confirmation_phrase(3), "MOVE 3 FILES")
+        self.assertTrue(confirmation_matches("MOVE 3 FILES", 3))
+        self.assertFalse(confirmation_matches("move 3 files", 3))
+        with self.assertRaises(ValueError):
+            confirmation_phrase(0)
+
+    def test_execution_rejects_selection_changed_after_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "a.png"
+            second = root / "b.png"
+            Image.new("RGB", (20, 20), "red").save(first)
+            second.write_bytes(first.read_bytes())
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root,
+                database,
+                {"a.png": "important", "b.png": "suggested_for_deletion"},
+            )
+            images = {item.path.name: item for item in scan_folder(root).images}
+            store = DecisionStore(database)
+            store.set(images["b.png"], "delete")
+            plan = build_deletion_plan(root, database)
+            store.clear(images["b.png"])
+
+            with self.assertRaisesRegex(ValueError, "selected files changed"):
+                move_plan_to_trash(plan, database, trash=lambda _path: None)
 
 
 if __name__ == "__main__":
