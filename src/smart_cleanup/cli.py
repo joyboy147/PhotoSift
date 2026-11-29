@@ -13,6 +13,8 @@ from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.cleanup import CleanupSummary, analyse_cleanup_folder
 from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 from smart_cleanup.deletion import build_deletion_plan, record_dry_run
+from smart_cleanup.content import OpenCvTextGraphicEngine
+from smart_cleanup.paths import DEFAULT_TEXT_MODEL
 
 
 def _format_bytes(value: int) -> str:
@@ -118,6 +120,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_RECOGNIZER_MODEL,
     )
     cleanup.add_argument("--match-threshold", type=float, default=0.45)
+    cleanup.add_argument("--text-model", type=Path, default=DEFAULT_TEXT_MODEL)
     cleanup.add_argument("--json", action="store_true", help="emit JSON")
     deletion_plan = commands.add_parser(
         "deletion-plan", help="audit selected files without deleting them"
@@ -182,6 +185,7 @@ def _cleanup_dict(summary: CleanupSummary) -> dict[str, Any]:
                 "category": item.category,
                 "size_bytes": item.image.size_bytes,
                 "face_count": item.face_count,
+                "face_boxes": [list(box) for box in item.face_boxes],
                 "duplicate_of": None
                 if item.duplicate_of is None
                 else str(item.duplicate_of),
@@ -269,6 +273,7 @@ def main(argv: list[str] | None = None) -> int:
                 arguments.database,
                 engine,
                 match_threshold=arguments.match_threshold,
+                content_engine=OpenCvTextGraphicEngine(arguments.text_model),
             )
         except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError, RuntimeError) as error:
             print(f"Error: {error}")

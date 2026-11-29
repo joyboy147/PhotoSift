@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from smart_cleanup.faces import best_protected_match, cosine_similarity
+from smart_cleanup.faces import OpenCvFaceEngine, best_protected_match, cosine_similarity
 
 
 class FaceMatchingTests(unittest.TestCase):
@@ -38,6 +38,20 @@ class FaceMatchingTests(unittest.TestCase):
     def test_rejects_invalid_embeddings(self) -> None:
         with self.assertRaises(ValueError):
             cosine_similarity((1.0,), (1.0, 2.0))
+
+    def test_filters_small_and_overlapping_face_detections(self) -> None:
+        engine = object.__new__(OpenCvFaceEngine)
+        engine._min_face_size = 24
+        strong = [10, 10, 80, 80, *([0] * 10), 0.99]
+        overlapping = [12, 12, 78, 78, *([0] * 10), 0.97]
+        small = [200, 200, 12, 12, *([0] * 10), 0.99]
+        separate = [300, 300, 60, 60, *([0] * 10), 0.96]
+
+        filtered = engine._filter_detections(
+            [overlapping, small, separate, strong]
+        )
+
+        self.assertEqual(filtered, [strong, separate])
 
 
 if __name__ == "__main__":

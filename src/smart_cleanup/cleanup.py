@@ -13,6 +13,8 @@ from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
 from smart_cleanup.models import ImageRecord, ScanResult
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.scanner import scan_folder
+from smart_cleanup.content import ContentEngine, ContentSignals
+from smart_cleanup.content_store import ContentCache
 
 
 RecommendationCategory = Literal[
@@ -28,6 +30,8 @@ class ImageRecommendation:
     best_match: FaceMatch | None
     reasons: tuple[str, ...]
     duplicate_of: Path | None = None
+    content_signals: ContentSignals | None = None
+    face_boxes: tuple[tuple[float, float, float, float, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +118,7 @@ def analyse_cleanup_folder(
     engine: FaceEngine,
     *,
     match_threshold: float = 0.45,
+    content_engine: ContentEngine | None = None,
 ) -> CleanupSummary:
     if not -1.0 <= match_threshold <= 1.0:
         raise ValueError("match threshold must be between -1 and 1")
@@ -126,6 +131,7 @@ def analyse_cleanup_folder(
         result.root, result.role, result.images, result.failures
     )
     cache = FaceCache(database_path)
+    content_cache = ContentCache(database_path) if content_engine is not None else None
     analysed_images = 0
     cached_images = 0
     recommendations: list[ImageRecommendation] = []
@@ -140,11 +146,34 @@ def analyse_cleanup_folder(
             cached_images += 1
 
         best_match = _strongest_match(observations, protected, match_threshold)
+        content_signals = None
+        if content_engine is not None and content_cache is not None:
+            content_signals = content_cache.load(
+                image.content_hash, content_engine.model_key
+            )
+            if content_signals is None:
+                content_signals = content_engine.analyse(image.path)
+                content_cache.save(
+                    image.content_hash, content_engine.model_key, content_signals
+                )
         if best_match is not None and best_match.is_confident:
             category: RecommendationCategory = "important"
             reasons = (
                 f"Protected person match: {best_match.cluster_id}",
                 f"Match similarity: {best_match.similarity:.3f}",
+            )
+        elif content_signals is not None and content_signals.document_risk:
+            category = "review"
+            reasons = (
+                "Text-heavy white document-like image; manual review required",
+                f"Detected text regions: {content_signals.text_region_count}",
+            )
+        elif content_signals is not None and content_signals.likely_text_graphic:
+            category = "suggested_for_deletion"
+            reasons = (
+                "Likely quotation or meme based on high-confidence text layout",
+                f"Detected text regions: {content_signals.text_region_count}",
+                f"Text area: {content_signals.text_area_ratio:.1%}",
             )
         elif observations:
             category = "review"
@@ -166,6 +195,11 @@ def analyse_cleanup_folder(
                 face_count=len(observations),
                 best_match=best_match,
                 reasons=reasons,
+                content_signals=content_signals,
+                face_boxes=tuple(
+                    (*observation.box, observation.confidence)
+                    for observation in observations
+                ),
             )
         )
 

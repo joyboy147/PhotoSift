@@ -79,11 +79,14 @@ class OpenCvFaceEngine:
         recognizer_model: str | Path,
         *,
         max_inference_edge: int = 1280,
-        detection_threshold: float = 0.9,
-        nms_threshold: float = 0.3,
+        detection_threshold: float = 0.95,
+        nms_threshold: float = 0.25,
+        min_face_size: int = 24,
     ) -> None:
         if max_inference_edge < 320:
             raise ValueError("max_inference_edge must be at least 320")
+        if min_face_size < 10:
+            raise ValueError("min_face_size must be at least 10 pixels")
         self.detector_model = Path(detector_model).expanduser().resolve()
         self.recognizer_model = Path(recognizer_model).expanduser().resolve()
         for model in (self.detector_model, self.recognizer_model):
@@ -100,8 +103,9 @@ class OpenCvFaceEngine:
         self._cv2 = cv2
         self._max_edge = max_inference_edge
         self._model_key = self._build_model_key(
-            max_inference_edge, detection_threshold, nms_threshold
+            max_inference_edge, detection_threshold, nms_threshold, min_face_size
         )
+        self._min_face_size = min_face_size
         self._detector = cv2.FaceDetectorYN_create(
             str(self.detector_model),
             "",
@@ -119,6 +123,7 @@ class OpenCvFaceEngine:
         max_inference_edge: int,
         detection_threshold: float,
         nms_threshold: float,
+        min_face_size: int,
     ) -> str:
         digest = hashlib.sha256()
         for path in (self.detector_model, self.recognizer_model):
@@ -126,7 +131,10 @@ class OpenCvFaceEngine:
                 while chunk := source.read(1024 * 1024):
                     digest.update(chunk)
         digest.update(
-            f"edge={max_inference_edge};det={detection_threshold};nms={nms_threshold}".encode()
+            (
+                f"edge={max_inference_edge};det={detection_threshold};"
+                f"nms={nms_threshold};min={min_face_size}"
+            ).encode()
         )
         return f"opencv-yunet-sface:{digest.hexdigest()}"
 
@@ -158,9 +166,10 @@ class OpenCvFaceEngine:
         if faces is None:
             return ()
 
+        filtered_faces = self._filter_detections(faces)
         observations: list[FaceObservation] = []
         inverse_scale = 1.0 / scale
-        for detected in faces:
+        for detected in filtered_faces:
             original_face = detected.copy()
             original_face[:14] *= inverse_scale
             aligned = self._recognizer.alignCrop(image, original_face)
@@ -174,4 +183,30 @@ class OpenCvFaceEngine:
                 )
             )
         return tuple(observations)
+
+    @staticmethod
+    def _iou(left: object, right: object) -> float:
+        lx, ly, lw, lh = (float(left[index]) for index in range(4))  # type: ignore[index]
+        rx, ry, rw, rh = (float(right[index]) for index in range(4))  # type: ignore[index]
+        x1 = max(lx, rx)
+        y1 = max(ly, ry)
+        x2 = min(lx + lw, rx + rw)
+        y2 = min(ly + lh, ry + rh)
+        intersection = max(0.0, x2 - x1) * max(0.0, y2 - y1)
+        union = lw * lh + rw * rh - intersection
+        return 0.0 if union <= 0 else intersection / union
+
+    def _filter_detections(self, faces: object) -> list[object]:
+        candidates = [
+            row
+            for row in faces  # type: ignore[union-attr]
+            if float(row[2]) >= self._min_face_size
+            and float(row[3]) >= self._min_face_size
+        ]
+        candidates.sort(key=lambda row: float(row[-1]), reverse=True)
+        accepted: list[object] = []
+        for candidate in candidates:
+            if all(self._iou(candidate, prior) < 0.25 for prior in accepted):
+                accepted.append(candidate)
+        return accepted
 

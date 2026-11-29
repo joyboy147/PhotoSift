@@ -91,7 +91,7 @@ The desktop MVP will:
 - Fully automatic deletion
 - Editing WhatsApp chats or accessing WhatsApp's private database
 - Video, audio, and document classification
-- General-purpose meme, screenshot, scene, or semantic image classification
+- General-purpose scene or semantic image classification beyond the targeted text-graphic detector
 - Background monitoring of the entire computer
 - A mobile application
 
@@ -115,6 +115,7 @@ The application should combine several independent signals. No individual signal
 - Inferior near-duplicate, such as a blurrier or lower-resolution copy
 - Severe blur, corruption, or accidental capture
 - No protected-face match combined with a strong duplicate or poor-quality signal
+- High-confidence quotation or meme-style text layout without a protected person
 
 ### 5.3 Mandatory review signals
 

@@ -79,7 +79,9 @@ def confirmation_matches(value: str, file_count: int) -> bool:
 
 def _latest_recommendations(
     database_path: str | Path, root: Path
-) -> dict[tuple[Path, str], str]:
+) -> dict[tuple[Path, str], tuple[str, tuple[str, ...]]]:
+    import json
+
     database = ScanDatabase(database_path)
     database.initialize()
     with sqlite3.connect(database.path) as connection:
@@ -98,13 +100,19 @@ def _latest_recommendations(
             return {}
         rows = connection.execute(
             """
-            SELECT absolute_path, content_hash, category
+            SELECT absolute_path, content_hash, category, reasons_json
             FROM cleanup_recommendations
             WHERE run_id = ?
             """,
             (int(run[0]),),
         ).fetchall()
-    return {(Path(path), str(content_hash)): str(category) for path, content_hash, category in rows}
+    return {
+        (Path(path), str(content_hash)): (
+            str(category),
+            tuple(str(reason) for reason in json.loads(reasons_json)),
+        )
+        for path, content_hash, category, reasons_json in rows
+    }
 
 
 def build_deletion_plan(
@@ -123,7 +131,9 @@ def build_deletion_plan(
 
     items: list[DeletionPlanItem] = []
     for image in sorted(selected, key=lambda item: str(item.path)):
-        category = recommendations.get((image.path, image.content_hash))
+        recommendation = recommendations.get((image.path, image.content_hash))
+        category = None if recommendation is None else recommendation[0]
+        reasons = () if recommendation is None else recommendation[1]
         issues: list[PlanIssue] = []
         if category is None:
             issues.append(
@@ -155,7 +165,11 @@ def build_deletion_plan(
                     "Every identical copy is selected; at least one copy must remain",
                 )
             )
-        elif category == "suggested_for_deletion" and len(identical) < 2:
+        elif (
+            category == "suggested_for_deletion"
+            and "Exact duplicate" in reasons
+            and len(identical) < 2
+        ):
             issues.append(
                 PlanIssue(
                     "blocker",

@@ -8,13 +8,18 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any
 
-from PIL import Image, ImageOps, ImageTk
+from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from smart_cleanup.cleanup import CleanupSummary, ImageRecommendation, analyse_cleanup_folder
 from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
 from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
-from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+from smart_cleanup.paths import (
+    DEFAULT_DETECTOR_MODEL,
+    DEFAULT_RECOGNIZER_MODEL,
+    DEFAULT_TEXT_MODEL,
+)
+from smart_cleanup.content import OpenCvTextGraphicEngine
 from smart_cleanup.decisions import DecisionStore, UserDecision
 from smart_cleanup.deletion import (
     DeletionPlan,
@@ -440,7 +445,12 @@ class SmartCleanupApp:
         database = self.database_var.get().strip()
         self.cleanup_status_var.set("Matching cleanup images against protected people…")
         self._run_background(
-            lambda: analyse_cleanup_folder(folder, database, self._face_engine()),
+            lambda: analyse_cleanup_folder(
+                folder,
+                database,
+                self._face_engine(),
+                content_engine=OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL),
+            ),
             self._cleanup_finished,
         )
 
@@ -536,9 +546,30 @@ class SmartCleanupApp:
             f"{current} · Selected {len(selected)} ({format_bytes(total)})"
         )
 
-    def _thumbnail(self, path: Path, size: tuple[int, int]) -> ImageTk.PhotoImage:
+    def _thumbnail(
+        self,
+        path: Path,
+        size: tuple[int, int],
+        face_boxes: tuple[tuple[float, float, float, float, float], ...] = (),
+    ) -> ImageTk.PhotoImage:
         with Image.open(path) as source:
             image = ImageOps.exif_transpose(source).convert("RGB")
+            if face_boxes:
+                draw = ImageDraw.Draw(image)
+                line_width = max(2, round(min(image.size) / 300))
+                for index, (x, y, width, height, confidence) in enumerate(face_boxes, 1):
+                    draw.rectangle(
+                        (x, y, x + width, y + height),
+                        outline="#00ff66",
+                        width=line_width,
+                    )
+                    draw.text(
+                        (x + line_width, max(0, y - 14)),
+                        f"{index}: {confidence:.2f}",
+                        fill="#00ff66",
+                        stroke_width=2,
+                        stroke_fill="black",
+                    )
             image.thumbnail(size, Image.Resampling.LANCZOS)
             copy = image.copy()
         return ImageTk.PhotoImage(copy)
@@ -550,7 +581,9 @@ class SmartCleanupApp:
         item = selected[0]
         self._cleanup_preview_photos.clear()
         try:
-            primary = self._thumbnail(item.image.path, (300, 250))
+            primary = self._thumbnail(
+                item.image.path, (300, 250), item.face_boxes
+            )
             self._cleanup_preview_photos.append(primary)
             self.cleanup_primary_preview.configure(
                 image=primary, text=f"Selected: {item.image.path.name}", compound="top"
@@ -583,6 +616,7 @@ class SmartCleanupApp:
                 f"Recommendation: {item.category.replace('_', ' ').title()}\n"
                 f"Your decision: {decision.title()}\n"
                 f"Size: {format_bytes(item.image.size_bytes)}\n"
+                f"Detected faces: {item.face_count} (shown with green boxes)\n"
                 f"Reasons: {'; '.join(item.reasons)}"
             )
         )

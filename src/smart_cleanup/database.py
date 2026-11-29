@@ -69,6 +69,19 @@ CREATE TABLE IF NOT EXISTS face_observations (
 CREATE INDEX IF NOT EXISTS face_observations_hash_idx
     ON face_observations(content_hash, model_key);
 
+CREATE TABLE IF NOT EXISTS content_analyses (
+    content_hash TEXT NOT NULL,
+    model_key TEXT NOT NULL,
+    text_region_count INTEGER NOT NULL,
+    text_area_ratio REAL NOT NULL,
+    white_ratio REAL NOT NULL,
+    mean_text_score REAL NOT NULL,
+    likely_text_graphic INTEGER NOT NULL,
+    document_risk INTEGER NOT NULL,
+    analysed_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (content_hash, model_key)
+);
+
 CREATE TABLE IF NOT EXISTS enrollment_runs (
     id INTEGER PRIMARY KEY,
     scan_id INTEGER NOT NULL REFERENCES scans(id),

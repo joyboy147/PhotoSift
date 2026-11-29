@@ -11,6 +11,7 @@ from smart_cleanup.cleanup import analyse_cleanup_folder
 from smart_cleanup.enrollment import enroll_reference_folder
 from smart_cleanup.faces import FaceObservation
 from smart_cleanup.people_store import PeopleStore
+from smart_cleanup.content import ContentSignals
 
 
 class ColorFaceEngine:
@@ -30,6 +31,18 @@ class ColorFaceEngine:
         else:
             return ()
         return (FaceObservation((1.0, 1.0, 10.0, 10.0), 0.98, embedding),)
+
+
+class FakeContentEngine:
+    model_key = "fake-content-v1"
+
+    def analyse(self, image_path: str | Path) -> ContentSignals:
+        name = Path(image_path).stem
+        if "quote" in name:
+            return ContentSignals(4, 0.1, 0.1, 0.98, True, False)
+        if "document" in name:
+            return ContentSignals(5, 0.14, 0.9, 0.98, False, True)
+        return ContentSignals(0, 0.0, 0.0, 0.0, False, False)
 
 
 class CleanupTests(unittest.TestCase):
@@ -111,6 +124,31 @@ class CleanupTests(unittest.TestCase):
 
             with self.assertRaisesRegex(ValueError, "no protected people"):
                 analyse_cleanup_folder(cleanup, database, different_engine)
+
+    def test_text_graphics_are_suggested_but_documents_remain_review(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            Image.new("RGB", (20, 20), "green").save(cleanup / "quote.png")
+            Image.new("RGB", (20, 20), "white").save(cleanup / "document.png")
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+
+            summary = analyse_cleanup_folder(
+                cleanup,
+                database,
+                ColorFaceEngine(),
+                content_engine=FakeContentEngine(),
+            )
+
+            by_name = {item.image.path.name: item for item in summary.recommendations}
+            self.assertEqual(by_name["quote.png"].category, "suggested_for_deletion")
+            self.assertEqual(by_name["document.png"].category, "review")
 
 
 if __name__ == "__main__":

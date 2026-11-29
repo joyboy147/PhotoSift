@@ -1,0 +1,103 @@
+from __future__ import annotations
+
+import hashlib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class ContentSignals:
+    text_region_count: int
+    text_area_ratio: float
+    white_ratio: float
+    mean_text_score: float
+    likely_text_graphic: bool
+    document_risk: bool
+
+
+class ContentEngine(Protocol):
+    @property
+    def model_key(self) -> str: ...
+
+    def analyse(self, image_path: str | Path) -> ContentSignals: ...
+
+
+class OpenCvTextGraphicEngine:
+    """CPU-only text-layout analysis for quote and meme recommendations."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        *,
+        input_size: int = 736,
+        binary_threshold: float = 0.3,
+        polygon_threshold: float = 0.5,
+    ) -> None:
+        self.model_path = Path(model_path).expanduser().resolve()
+        if not self.model_path.is_file():
+            raise FileNotFoundError(f"text model does not exist: {self.model_path}")
+        try:
+            import cv2
+            import numpy as np
+        except ImportError as error:
+            raise RuntimeError("OpenCV and NumPy are required for text analysis") from error
+        self._cv2 = cv2
+        self._np = np
+        self._input_size = input_size
+        network = cv2.dnn.readNet(str(self.model_path))
+        self._model = cv2.dnn_TextDetectionModel_DB(network)
+        self._model.setBinaryThreshold(binary_threshold)
+        self._model.setPolygonThreshold(polygon_threshold)
+        self._model.setUnclipRatio(2.0)
+        self._model.setMaxCandidates(200)
+        self._model.setInputSize((input_size, input_size))
+        self._model.setInputMean((123.675, 116.28, 103.53))
+        self._model.setInputScale(
+            1.0 / 255.0 / np.array([0.229, 0.224, 0.225])
+        )
+        digest = hashlib.sha256(self.model_path.read_bytes())
+        digest.update(
+            f"size={input_size};binary={binary_threshold};polygon={polygon_threshold}".encode()
+        )
+        self._model_key = f"opencv-ppocr-text:{digest.hexdigest()}"
+
+    @property
+    def model_key(self) -> str:
+        return self._model_key
+
+    def analyse(self, image_path: str | Path) -> ContentSignals:
+        cv2 = self._cv2
+        np = self._np
+        image = cv2.imread(str(Path(image_path)))
+        if image is None:
+            raise ValueError(f"could not decode image: {image_path}")
+        resized = cv2.resize(image, (self._input_size, self._input_size))
+        boxes, scores = self._model.detect(resized)
+        region_count = len(boxes)
+        image_area = float(self._input_size * self._input_size)
+        text_area = sum(
+            abs(cv2.contourArea(np.asarray(box, dtype=np.float32))) for box in boxes
+        )
+        text_area_ratio = min(1.0, text_area / image_area)
+        mean_score = float(np.mean(scores)) if len(scores) else 0.0
+        white_ratio = float(np.mean(np.all(resized >= 235, axis=2)))
+
+        enough_text = (
+            (region_count >= 2 and text_area_ratio >= 0.025)
+            or (region_count >= 1 and text_area_ratio >= 0.06)
+        ) and mean_score >= 0.75
+        document_risk = (
+            white_ratio >= 0.72
+            and region_count >= 3
+            and text_area_ratio >= 0.04
+        )
+        return ContentSignals(
+            text_region_count=region_count,
+            text_area_ratio=text_area_ratio,
+            white_ratio=white_ratio,
+            mean_text_score=mean_score,
+            likely_text_graphic=enough_text and not document_risk,
+            document_risk=document_risk,
+        )
+
