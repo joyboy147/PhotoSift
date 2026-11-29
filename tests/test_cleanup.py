@@ -70,6 +70,13 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(
                 duplicate_categories, {"important", "suggested_for_deletion"}
             )
+            suggested = next(
+                item
+                for item in summary.recommendations
+                if item.category == "suggested_for_deletion"
+            )
+            self.assertIsNotNone(suggested.duplicate_of)
+            self.assertTrue(suggested.duplicate_of.is_file())
             self.assertEqual(by_name["stranger.png"].category, "review")
             self.assertEqual(by_name["no-face.png"].category, "review")
             self.assertEqual(summary.analysed_images, 2)

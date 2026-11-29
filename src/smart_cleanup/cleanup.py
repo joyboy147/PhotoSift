@@ -27,6 +27,7 @@ class ImageRecommendation:
     face_count: int
     best_match: FaceMatch | None
     reasons: tuple[str, ...]
+    duplicate_of: Path | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -186,6 +187,7 @@ def analyse_cleanup_folder(
             recommendations[index] = replace(
                 prior,
                 category="suggested_for_deletion",
+                duplicate_of=keeper.path,
                 reasons=(
                     "Exact duplicate",
                     f"Retained copy: {keeper.path}",

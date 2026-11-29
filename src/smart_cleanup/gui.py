@@ -15,6 +15,7 @@ from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
 from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+from smart_cleanup.decisions import DecisionStore, UserDecision
 
 
 def format_bytes(value: int) -> str:
@@ -59,7 +60,9 @@ class SmartCleanupApp:
         self._busy = False
         self._cluster_items: dict[str, SavedCluster] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
+        self._decisions: dict[Path, UserDecision] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
+        self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
 
         self._build_ui()
         self.root.after(100, self._poll_workers)
@@ -200,11 +203,19 @@ class SmartCleanupApp:
         category_filter.pack(side="right", padx=8)
         category_filter.bind("<<ComboboxSelected>>", lambda _event: self._render_cleanup())
 
-        columns = ("file", "faces", "match", "size", "reasons", "path")
+        body = ttk.Panedwindow(tab, orient="horizontal")
+        body.pack(fill="both", expand=True)
+        table_frame = ttk.Frame(body)
+        preview_frame = ttk.LabelFrame(body, text="Image review", padding=8)
+        body.add(table_frame, weight=5)
+        body.add(preview_frame, weight=2)
+
+        columns = ("decision", "file", "faces", "match", "size", "reasons", "path")
         self.cleanup_tree = ttk.Treeview(
-            tab, columns=columns, show="tree headings", selectmode="browse"
+            table_frame, columns=columns, show="tree headings", selectmode="extended"
         )
         self.cleanup_tree.heading("#0", text="Category")
+        self.cleanup_tree.heading("decision", text="Your decision")
         self.cleanup_tree.heading("file", text="File")
         self.cleanup_tree.heading("faces", text="Faces")
         self.cleanup_tree.heading("match", text="Best protected match")
@@ -212,20 +223,80 @@ class SmartCleanupApp:
         self.cleanup_tree.heading("reasons", text="Reasons")
         self.cleanup_tree.heading("path", text="Full path")
         self.cleanup_tree.column("#0", width=145, stretch=False)
+        self.cleanup_tree.column("decision", width=105, stretch=False)
         self.cleanup_tree.column("file", width=180)
         self.cleanup_tree.column("faces", width=55, stretch=False, anchor="center")
         self.cleanup_tree.column("match", width=180)
         self.cleanup_tree.column("size", width=80, stretch=False)
         self.cleanup_tree.column("reasons", width=360)
         self.cleanup_tree.column("path", width=360)
-        yscroll = ttk.Scrollbar(tab, orient="vertical", command=self.cleanup_tree.yview)
-        xscroll = ttk.Scrollbar(tab, orient="horizontal", command=self.cleanup_tree.xview)
+        yscroll = ttk.Scrollbar(
+            table_frame, orient="vertical", command=self.cleanup_tree.yview
+        )
+        xscroll = ttk.Scrollbar(
+            table_frame, orient="horizontal", command=self.cleanup_tree.xview
+        )
         self.cleanup_tree.configure(
             yscrollcommand=yscroll.set, xscrollcommand=xscroll.set
         )
-        self.cleanup_tree.pack(fill="both", expand=True)
-        yscroll.place(in_=self.cleanup_tree, relx=1.0, rely=0, relheight=1.0, anchor="ne")
-        xscroll.pack(fill="x")
+        self.cleanup_tree.grid(row=0, column=0, sticky="nsew")
+        yscroll.grid(row=0, column=1, sticky="ns")
+        xscroll.grid(row=1, column=0, sticky="ew")
+        table_frame.rowconfigure(0, weight=1)
+        table_frame.columnconfigure(0, weight=1)
+        self.cleanup_tree.bind("<<TreeviewSelect>>", self._show_cleanup_preview)
+        self.cleanup_tree.tag_configure("important", background="#e7f6e7")
+        self.cleanup_tree.tag_configure("review", background="#fff8dd")
+        self.cleanup_tree.tag_configure(
+            "suggested_for_deletion", background="#fde9e7"
+        )
+
+        preview_images = ttk.Frame(preview_frame)
+        preview_images.pack(fill="both", expand=True)
+        self.cleanup_primary_preview = ttk.Label(
+            preview_images,
+            text="Select an image to preview it.",
+            anchor="center",
+            justify="center",
+        )
+        self.cleanup_primary_preview.pack(fill="both", expand=True)
+        self.cleanup_duplicate_preview = ttk.Label(
+            preview_images,
+            text="Exact duplicate comparison appears here.",
+            anchor="center",
+            justify="center",
+        )
+        self.cleanup_duplicate_preview.pack(fill="both", expand=True, pady=(8, 0))
+        self.cleanup_detail_label = ttk.Label(
+            preview_frame, text="", wraplength=300, justify="left"
+        )
+        self.cleanup_detail_label.pack(fill="x", pady=(8, 0))
+
+        actions = ttk.Frame(tab)
+        actions.pack(fill="x", pady=(8, 0))
+        ttk.Label(actions, text="Selections are saved locally; nothing is deleted.").pack(
+            side="left"
+        )
+        self.keep_button = ttk.Button(
+            actions, text="Mark Keep", command=lambda: self._set_cleanup_decision("keep")
+        )
+        self.keep_button.pack(side="right")
+        self.review_button = ttk.Button(
+            actions,
+            text="Mark Review",
+            command=lambda: self._set_cleanup_decision("review"),
+        )
+        self.review_button.pack(side="right", padx=8)
+        self.delete_select_button = ttk.Button(
+            actions,
+            text="Select for deletion",
+            command=lambda: self._set_cleanup_decision("delete"),
+        )
+        self.delete_select_button.pack(side="right")
+        self.clear_decision_button = ttk.Button(
+            actions, text="Clear decision", command=self._clear_cleanup_decision
+        )
+        self.clear_decision_button.pack(side="right", padx=8)
 
     def _choose_database(self) -> None:
         selected = filedialog.asksaveasfilename(
@@ -364,6 +435,9 @@ class SmartCleanupApp:
         self._recommendations = {
             str(item.image.path): item for item in summary.recommendations
         }
+        self._decisions = DecisionStore(self.database_var.get().strip()).load(
+            item.image for item in summary.recommendations
+        )
         self.cleanup_status_var.set(
             f"Important {summary.count('important')} · Review {summary.count('review')} · "
             f"Suggested {summary.count('suggested_for_deletion')} "
@@ -371,6 +445,7 @@ class SmartCleanupApp:
             f"Cached {summary.cached_images}"
         )
         self._render_cleanup()
+        self._update_decision_summary()
 
     def _render_cleanup(self) -> None:
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
@@ -379,9 +454,125 @@ class SmartCleanupApp:
             if selected_filter != "all" and item.category != selected_filter:
                 continue
             values = recommendation_values(item)
+            decision = self._decisions.get(item.image.path, "")
             self.cleanup_tree.insert(
-                "", "end", iid=path, text=values[0], values=values[1:]
+                "",
+                "end",
+                iid=path,
+                text=values[0],
+                values=(decision.title(), *values[1:]),
+                tags=(item.category,),
             )
+
+    def _selected_recommendations(self) -> list[ImageRecommendation]:
+        return [
+            self._recommendations[item_id]
+            for item_id in self.cleanup_tree.selection()
+            if item_id in self._recommendations
+        ]
+
+    def _set_cleanup_decision(self, decision: UserDecision) -> None:
+        selected = self._selected_recommendations()
+        if not selected:
+            messagebox.showwarning("Select images", "Select one or more images first.")
+            return
+        if decision == "delete":
+            important = [item for item in selected if item.category == "important"]
+            if important and not messagebox.askyesno(
+                "Protected-person warning",
+                f"{len(important)} selected image(s) contain a confident protected-person "
+                "match. Mark them for deletion anyway? Nothing will be deleted yet.",
+            ):
+                return
+        store = DecisionStore(self.database_var.get().strip())
+        try:
+            for item in selected:
+                store.set(item.image, decision)
+                self._decisions[item.image.path] = decision
+        except Exception as error:
+            messagebox.showerror("Could not save decision", str(error))
+            return
+        self._render_cleanup()
+        self._update_decision_summary()
+
+    def _clear_cleanup_decision(self) -> None:
+        selected = self._selected_recommendations()
+        if not selected:
+            messagebox.showwarning("Select images", "Select one or more images first.")
+            return
+        store = DecisionStore(self.database_var.get().strip())
+        try:
+            for item in selected:
+                store.clear(item.image)
+                self._decisions.pop(item.image.path, None)
+        except Exception as error:
+            messagebox.showerror("Could not clear decision", str(error))
+            return
+        self._render_cleanup()
+        self._update_decision_summary()
+
+    def _update_decision_summary(self) -> None:
+        selected = [
+            item
+            for item in self._recommendations.values()
+            if self._decisions.get(item.image.path) == "delete"
+        ]
+        total = sum(item.image.size_bytes for item in selected)
+        current = self.cleanup_status_var.get().split(" · Selected", maxsplit=1)[0]
+        self.cleanup_status_var.set(
+            f"{current} · Selected {len(selected)} ({format_bytes(total)})"
+        )
+
+    def _thumbnail(self, path: Path, size: tuple[int, int]) -> ImageTk.PhotoImage:
+        with Image.open(path) as source:
+            image = ImageOps.exif_transpose(source).convert("RGB")
+            image.thumbnail(size, Image.Resampling.LANCZOS)
+            copy = image.copy()
+        return ImageTk.PhotoImage(copy)
+
+    def _show_cleanup_preview(self, _event: object | None = None) -> None:
+        selected = self._selected_recommendations()
+        if not selected:
+            return
+        item = selected[0]
+        self._cleanup_preview_photos.clear()
+        try:
+            primary = self._thumbnail(item.image.path, (300, 250))
+            self._cleanup_preview_photos.append(primary)
+            self.cleanup_primary_preview.configure(
+                image=primary, text=f"Selected: {item.image.path.name}", compound="top"
+            )
+        except Exception as error:
+            self.cleanup_primary_preview.configure(
+                image="", text=f"Preview unavailable:\n{error}"
+            )
+
+        if item.duplicate_of is not None:
+            try:
+                duplicate = self._thumbnail(item.duplicate_of, (300, 250))
+                self._cleanup_preview_photos.append(duplicate)
+                self.cleanup_duplicate_preview.configure(
+                    image=duplicate,
+                    text=f"Retained copy: {item.duplicate_of.name}",
+                    compound="top",
+                )
+            except Exception as error:
+                self.cleanup_duplicate_preview.configure(
+                    image="", text=f"Retained-copy preview unavailable:\n{error}"
+                )
+        else:
+            self.cleanup_duplicate_preview.configure(
+                image="", text="This recommendation is not an exact duplicate."
+            )
+        decision = self._decisions.get(item.image.path, "none")
+        self.cleanup_detail_label.configure(
+            text=(
+                f"Recommendation: {item.category.replace('_', ' ').title()}\n"
+                f"Your decision: {decision.title()}\n"
+                f"Size: {format_bytes(item.image.size_bytes)}\n"
+                f"Reasons: {'; '.join(item.reasons)}"
+            )
+        )
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
@@ -391,6 +582,10 @@ class SmartCleanupApp:
             self.cleanup_button,
             self.protect_button,
             self.ignore_button,
+            self.keep_button,
+            self.review_button,
+            self.delete_select_button,
+            self.clear_decision_button,
         ):
             button.configure(state=state)
 

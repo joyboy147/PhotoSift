@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from smart_cleanup.database import ScanDatabase
+from smart_cleanup.models import ImageRecord
+
+
+UserDecision = Literal["keep", "review", "delete"]
+
+
+@dataclass(frozen=True, slots=True)
+class FileDecision:
+    path: Path
+    content_hash: str
+    decision: UserDecision
+
+
+class DecisionStore:
+    def __init__(self, database_path: str | Path) -> None:
+        self.database = ScanDatabase(database_path)
+        self.database.initialize()
+
+    def set(self, image: ImageRecord, decision: UserDecision) -> None:
+        if decision not in {"keep", "review", "delete"}:
+            raise ValueError(f"unsupported decision: {decision}")
+        with sqlite3.connect(self.database.path) as connection:
+            connection.execute(
+                """
+                INSERT INTO file_decisions(absolute_path, content_hash, decision)
+                VALUES (?, ?, ?)
+                ON CONFLICT(absolute_path, content_hash) DO UPDATE SET
+                    decision=excluded.decision,
+                    updated_at=CURRENT_TIMESTAMP
+                """,
+                (str(image.path), image.content_hash, decision),
+            )
+
+    def clear(self, image: ImageRecord) -> None:
+        with sqlite3.connect(self.database.path) as connection:
+            connection.execute(
+                """
+                DELETE FROM file_decisions
+                WHERE absolute_path = ? AND content_hash = ?
+                """,
+                (str(image.path), image.content_hash),
+            )
+
+    def load(self, images: Iterable[ImageRecord]) -> dict[Path, UserDecision]:
+        requested = {(str(item.path), item.content_hash) for item in images}
+        if not requested:
+            return {}
+        with sqlite3.connect(self.database.path) as connection:
+            rows = connection.execute(
+                "SELECT absolute_path, content_hash, decision FROM file_decisions"
+            ).fetchall()
+        return {
+            Path(path): decision
+            for path, content_hash, decision in rows
+            if (str(path), str(content_hash)) in requested
+        }
+
+    def selected_for_deletion(
+        self, images: Iterable[ImageRecord]
+    ) -> tuple[ImageRecord, ...]:
+        image_list = tuple(images)
+        decisions = self.load(image_list)
+        return tuple(
+            image for image in image_list if decisions.get(image.path) == "delete"
+        )
+

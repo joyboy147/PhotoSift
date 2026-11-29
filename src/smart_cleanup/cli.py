@@ -173,6 +173,9 @@ def _cleanup_dict(summary: CleanupSummary) -> dict[str, Any]:
                 "category": item.category,
                 "size_bytes": item.image.size_bytes,
                 "face_count": item.face_count,
+                "duplicate_of": None
+                if item.duplicate_of is None
+                else str(item.duplicate_of),
                 "best_match": None
                 if item.best_match is None
                 else {

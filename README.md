@@ -93,8 +93,9 @@ Launch the read-only Windows/Linux interface from the project environment:
 
 The interface supports reference-folder enrolment, representative previews,
 multi-select Protect/Merge and Ignore actions, cleanup-folder analysis, category
-filters, and recommendation reasons. It deliberately contains no deletion
-button yet.
+filters, recommendation reasons, selected-image previews, exact-duplicate
+comparison, and persistent Keep/Review/Delete selections. It deliberately does
+not execute deletion yet.
 
 Face recognition uses a lightweight detector plus an embedding model. A GPU is
 not required. Model binaries are kept outside Git and their paths are supplied

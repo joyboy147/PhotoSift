@@ -148,6 +148,14 @@ CREATE TABLE IF NOT EXISTS cleanup_recommendations (
     reasons_json TEXT NOT NULL,
     PRIMARY KEY (run_id, absolute_path)
 );
+
+CREATE TABLE IF NOT EXISTS file_decisions (
+    absolute_path TEXT NOT NULL,
+    content_hash TEXT NOT NULL,
+    decision TEXT NOT NULL CHECK (decision IN ('keep', 'review', 'delete')),
+    updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (absolute_path, content_hash)
+);
 """
 
 
