@@ -25,3 +25,6 @@ smart-cleanup-gui = "smart_cleanup.gui:main"
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+smart_cleanup = ["assets/*.png", "assets/*.ico"]
+

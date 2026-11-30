@@ -20,7 +20,7 @@ The complete product and technical plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md)
 - Text or JSON scan summaries
 - CPU-first face-analysis configuration and hardware diagnostics
 - CPU-only quotation/meme text-layout analysis
-- Manual Keep, Review, and Delete decisions that override recommendations
+- Manual Important, Review, and Delete decisions that override recommendations
 - Copy or move segregation into `safe`, `review`, and `delete` subfolders
 - Audited, explicitly confirmed deletion through the operating-system recycle bin
 - Responsive desktop layout with dark and light themes
@@ -285,6 +285,30 @@ Face recognition uses a lightweight detector plus an embedding model. A GPU is
 not required. Model binaries are kept outside Git and their paths are supplied
 through the application configuration. Face embeddings and matches are cached
 so unchanged files do not require repeated inference.
+
+## Build a desktop release
+
+Build separately on Windows and Linux; PyInstaller does not cross-compile. Make
+sure the three ONNX files are present under `models/`, then run:
+
+```bash
+.venv/bin/python scripts/check_release_assets.py
+uv run --with pyinstaller pyinstaller PhotoSift.spec --clean --noconfirm
+```
+
+On Windows, run the same checker with `.venv\Scripts\python` before the
+PyInstaller command. The executable is written under `dist/PhotoSift`. The
+release specification bundles the transparent application logo, the multi-size
+Windows icon, and the locally installed models. The packaged application uses
+the PhotoSift logo in its header and window; Windows builds also use it for the
+executable and taskbar identity.
+
+Before publishing, launch the built executable on the target operating system,
+complete one small reference scan and cleanup scan, verify the three workflow
+steps and both themes, and run the test and public-safety commands below. Model
+files remain excluded from Git history even when a local release build bundles
+them. Review the model licences and redistribution terms before distributing
+those binaries.
 
 ## Run tests
 

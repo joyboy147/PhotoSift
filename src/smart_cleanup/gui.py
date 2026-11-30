@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import queue
+import sys
 import threading
 import tkinter as tk
 import tkinter.font as tkfont
@@ -1586,6 +1587,13 @@ class PhotoSiftApp:
 
 
 def main() -> int:
+    if sys.platform == "win32":
+        # Gives packaged Windows builds their own taskbar identity and icon.
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(  # type: ignore[attr-defined]
+            "PhotoSift.PhotoSift"
+        )
     root = tk.Tk()
     PhotoSiftApp(root)
     root.mainloop()
