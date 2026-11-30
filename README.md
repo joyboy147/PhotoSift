@@ -311,6 +311,10 @@ Windows icon, and the locally installed models. The packaged application uses
 the PhotoSift logo in its header and window; Windows builds also use it for the
 executable and taskbar identity.
 
+Every release archive also includes `THIRD_PARTY_NOTICES.md` and the exact
+upstream licence text for each bundled model under `licenses/`. The release
+asset check verifies those licence files against their reviewed hashes.
+
 Before publishing, launch the built executable on the target operating system,
 complete one small reference scan and cleanup scan, verify the three workflow
 steps and both themes, and run the test and public-safety commands below. Model

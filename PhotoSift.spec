@@ -19,6 +19,8 @@ analysis = Analysis(
     binaries=tcl_binaries,
     datas=[
         (str(project_root / "src" / "smart_cleanup" / "assets"), "smart_cleanup/assets"),
+        (str(project_root / "THIRD_PARTY_NOTICES.md"), "."),
+        (str(project_root / "licenses"), "licenses"),
         *model_files,
     ],
     hiddenimports=["PIL._tkinter_finder"],

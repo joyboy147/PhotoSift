@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -12,6 +13,15 @@ REQUIRED_MODELS = (
     "face_recognition_sface_2021dec.onnx",
     "text_detection_en_ppocrv3_2023may.onnx",
 )
+REQUIRED_LICENCES = {
+    "YUNET-MIT.txt": "c83b8120c50ccbd4c4f96edf53141bdd566ebb8f8e9227e415326aa1b1aba958",
+    "SFACE-APACHE-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "PPOCR-APACHE-2.0.txt": "609aaac97719da6b71cd3ffd08b5de08b75f582e5c50a196fab522b6d5087714",
+}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 def main() -> int:
@@ -34,6 +44,14 @@ def main() -> int:
     for name in REQUIRED_MODELS:
         if not (ROOT / "models" / name).is_file():
             errors.append(f"release model is missing: models/{name}")
+    if not (ROOT / "THIRD_PARTY_NOTICES.md").is_file():
+        errors.append("THIRD_PARTY_NOTICES.md is missing")
+    for name, expected_hash in REQUIRED_LICENCES.items():
+        licence = ROOT / "licenses" / name
+        if not licence.is_file():
+            errors.append(f"model licence is missing: licenses/{name}")
+        elif sha256(licence) != expected_hash:
+            errors.append(f"model licence differs from reviewed upstream: {name}")
     if errors:
         print("Release asset check failed:", file=sys.stderr)
         for error in errors:

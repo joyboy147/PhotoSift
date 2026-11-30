@@ -53,12 +53,22 @@ jobs:
 
       - name: Package Linux executable
         if: runner.os == 'Linux'
-        run: tar -czf "${{ matrix.artifact }}" -C dist PhotoSift
+        run: |
+          mkdir -p dist/release/licenses
+          cp dist/PhotoSift dist/release/
+          cp THIRD_PARTY_NOTICES.md dist/release/
+          cp licenses/* dist/release/licenses/
+          tar -czf "${{ matrix.artifact }}" -C dist/release .
 
       - name: Package Windows executable
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path dist/PhotoSift.exe -DestinationPath "${{ matrix.artifact }}"
+        run: |
+          New-Item -ItemType Directory -Force dist/release/licenses | Out-Null
+          Copy-Item dist/PhotoSift.exe dist/release/
+          Copy-Item THIRD_PARTY_NOTICES.md dist/release/
+          Copy-Item licenses/* dist/release/licenses/
+          Compress-Archive -Path dist/release/* -DestinationPath "${{ matrix.artifact }}"
 
       - uses: actions/upload-artifact@v4
         with:
