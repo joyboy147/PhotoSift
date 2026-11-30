@@ -228,9 +228,9 @@ deletion while one copy is always retained. Use `--json` for per-file reasons.
 ## Desktop workflow
 
 The interface follows three steps: **People**, **Review**, and **Organize**.
-Choose a Reference folder and use **Find people**, then confirm one detected
-group with **Protect selected** or combine multiple groups belonging to the
-same person with **Merge selected**. **Ignore selected** only excludes a group
+Choose a Reference folder and use **Find people**, then protect one or more
+detected groups as separate people with **Protect selected**, or combine
+multiple groups belonging to the same person with **Merge selected**. **Ignore selected** only excludes a group
 from protected people; it never removes a photo. The Review step uses the
 consistent choices **Important**, **Review**, and **Delete**.
 

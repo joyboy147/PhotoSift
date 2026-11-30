@@ -829,13 +829,28 @@ class PhotoSiftApp:
 
     def _protect_selected(self) -> None:
         selected = self._selected_clusters()
-        if len(selected) != 1:
+        if not selected:
             messagebox.showwarning(
-                "Select one person",
-                "Select exactly one detected group to protect. Use Merge selected when multiple groups show the same person.",
+                "Select people",
+                "Select one or more detected groups to protect.",
             )
             return
-        self._save_protected_clusters(selected, "Protected person saved")
+        store = PeopleStore(self.database_var.get().strip())
+        label = self.person_label_var.get().strip() or None
+        try:
+            person_ids = [
+                store.protect_clusters([cluster_id], label=label)
+                for cluster_id in selected
+            ]
+        except Exception as error:
+            messagebox.showerror("Could not protect people", str(error))
+            return
+        self.person_label_var.set("")
+        self._refresh_clusters()
+        messagebox.showinfo(
+            "Protected people saved",
+            f"Protected {len(person_ids)} separate person group(s).",
+        )
 
     def _merge_selected(self) -> None:
         selected = self._selected_clusters()
