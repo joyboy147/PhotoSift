@@ -41,7 +41,9 @@ class PeopleStoreTests(unittest.TestCase):
             protected = store.list_protected_people()
             self.assertEqual(len(protected), 1)
             self.assertEqual(protected[0].example_count, 2)
-            self.assertEqual(len(store.load_protected_embeddings()["Family member"]), 2)
+            embeddings = store.load_protected_embeddings()
+            family_key = next(key for key in embeddings if key.startswith("Family member ["))
+            self.assertEqual(len(embeddings[family_key]), 2)
             self.assertTrue(
                 all(
                     cluster.decision == "protected"
@@ -69,6 +71,22 @@ class PeopleStoreTests(unittest.TestCase):
             store = PeopleStore(database)
             with self.assertRaises(ValueError):
                 store.protect_clusters(["missing"])
+
+    def test_people_with_the_same_label_remain_separate_identities(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            Image.new("RGB", (16, 16), "red").save(root / "one.jpg")
+            Image.new("RGB", (16, 16), "blue").save(root / "two.jpg")
+            database = root / "state.sqlite3"
+            enroll_reference_folder(root, database, FakeEngine())
+            store = PeopleStore(database)
+            store.protect_clusters(["person-001"], label="Family")
+            store.protect_clusters(["person-002"], label="Family")
+
+            protected = store.load_protected_embeddings()
+
+            self.assertEqual(len(protected), 2)
+            self.assertTrue(all(key.startswith("Family [person-") for key in protected))
 
 
 if __name__ == "__main__":

@@ -81,6 +81,15 @@ class EnrollmentTests(unittest.TestCase):
         self.assertEqual(result.analysed_images, 4)
         self.assertEqual(len(second_engine.calls), 4)
 
+    def test_identical_reference_files_do_not_duplicate_face_members(self) -> None:
+        duplicate = self.root / "alice-duplicate.jpg"
+        duplicate.write_bytes((self.root / "alice-one.jpg").read_bytes())
+
+        result = enroll_reference_folder(self.root, self.database, FakeFaceEngine())
+
+        self.assertEqual(result.face_count, 3)
+        self.assertEqual(len(result.clusters), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

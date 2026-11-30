@@ -45,6 +45,13 @@ class FakeContentEngine:
         return ContentSignals(0, 0.0, 0.0, 0.0, False, False)
 
 
+class FailingFaceEngine(ColorFaceEngine):
+    def analyse(self, image_path: str | Path) -> tuple[FaceObservation, ...]:
+        if Path(image_path).name == "broken.png":
+            raise ValueError("simulated decoder failure")
+        return super().analyse(image_path)
+
+
 class CleanupTests(unittest.TestCase):
     def test_matches_protected_faces_and_only_suggests_exact_duplicate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -149,6 +156,55 @@ class CleanupTests(unittest.TestCase):
             by_name = {item.image.path.name: item for item in summary.recommendations}
             self.assertEqual(by_name["quote.png"].category, "suggested_for_deletion")
             self.assertEqual(by_name["document.png"].category, "review")
+
+    def test_one_inference_failure_becomes_review_without_stopping_run(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            Image.new("RGB", (20, 20), "green").save(cleanup / "broken.png")
+            Image.new("RGB", (20, 20), "white").save(cleanup / "okay.png")
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+
+            summary = analyse_cleanup_folder(cleanup, database, FailingFaceEngine())
+
+            by_name = {item.image.path.name: item for item in summary.recommendations}
+            self.assertEqual(by_name["broken.png"].category, "review")
+            self.assertIn("Face analysis failed", by_name["broken.png"].reasons[0])
+            self.assertEqual(by_name["okay.png"].category, "review")
+
+    def test_exact_duplicate_keeps_original_analysis_reasons(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            quote = cleanup / "quote-a.png"
+            Image.new("RGB", (20, 20), "green").save(quote)
+            (cleanup / "quote-b.png").write_bytes(quote.read_bytes())
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+
+            summary = analyse_cleanup_folder(
+                cleanup, database, ColorFaceEngine(), content_engine=FakeContentEngine()
+            )
+
+            duplicate = next(
+                item for item in summary.recommendations if item.duplicate_of is not None
+            )
+            self.assertIn(
+                "Likely quotation or meme based on high-confidence text layout",
+                duplicate.reasons,
+            )
+            self.assertIn("Exact duplicate", duplicate.reasons)
 
 
 if __name__ == "__main__":

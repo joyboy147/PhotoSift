@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import os
 import shutil
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
@@ -70,17 +68,21 @@ def _available_destination(
 
 
 def _copy_verified(source: Path, destination: Path, expected_hash: str) -> None:
-    temporary = destination.with_name(
-        f".{destination.name}.photosift-part-{uuid.uuid4().hex}"
-    )
+    created = False
     try:
-        shutil.copy2(source, temporary)
-        if sha256_file(temporary) != expected_hash:
+        with source.open("rb") as input_file, destination.open("xb") as output_file:
+            created = True
+            shutil.copyfileobj(input_file, output_file)
+        shutil.copystat(source, destination)
+        if sha256_file(destination) != expected_hash:
             raise ValueError("copied file failed content verification")
-        os.rename(temporary, destination)
-    finally:
-        if temporary.exists():
-            temporary.unlink()
+    except Exception:
+        if created:
+            try:
+                destination.unlink()
+            except FileNotFoundError:
+                pass
+        raise
 
 
 def segregate_recommendations(

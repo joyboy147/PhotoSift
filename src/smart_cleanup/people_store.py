@@ -324,7 +324,8 @@ class PeopleStore:
             ).fetchall()
         protected: dict[str, list[Embedding]] = {}
         for person_id, label, dimensions, data in rows:
-            key = str(label) if label else f"person-{int(person_id):03d}"
+            identity = f"person-{int(person_id):03d}"
+            key = f"{label} [{identity}]" if label else identity
             protected.setdefault(key, []).append(
                 _decode_embedding(data, int(dimensions))
             )

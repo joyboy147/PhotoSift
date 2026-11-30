@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, Sequence
 
+from smart_cleanup.image_io import decode_opencv_image
+
 
 Embedding = tuple[float, ...]
 
@@ -95,12 +97,14 @@ class OpenCvFaceEngine:
 
         try:
             import cv2
+            import numpy as np
         except ImportError as error:
             raise RuntimeError(
                 "OpenCV face runtime is unavailable; install project dependencies"
             ) from error
 
         self._cv2 = cv2
+        self._np = np
         self._max_edge = max_inference_edge
         self._model_key = self._build_model_key(
             max_inference_edge, detection_threshold, nms_threshold, min_face_size
@@ -144,9 +148,7 @@ class OpenCvFaceEngine:
 
     def analyse(self, image_path: str | Path) -> tuple[FaceObservation, ...]:
         cv2 = self._cv2
-        image = cv2.imread(str(Path(image_path)))
-        if image is None:
-            raise ValueError(f"could not decode image: {image_path}")
+        image = decode_opencv_image(cv2, self._np, image_path)
 
         original_height, original_width = image.shape[:2]
         largest_edge = max(original_width, original_height)

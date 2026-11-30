@@ -137,26 +137,40 @@ def analyse_cleanup_folder(
     recommendations: list[ImageRecommendation] = []
 
     for image in result.images:
-        observations = cache.load(image.content_hash, engine.model_key)
-        if observations is None:
-            observations = engine.analyse(image.path)
-            cache.save(image.content_hash, engine.model_key, observations)
-            analysed_images += 1
-        else:
-            cached_images += 1
+        analysis_errors: list[str] = []
+        try:
+            observations = cache.load(image.content_hash, engine.model_key)
+            if observations is None:
+                observations = engine.analyse(image.path)
+                cache.save(image.content_hash, engine.model_key, observations)
+                analysed_images += 1
+            else:
+                cached_images += 1
+        except Exception as error:
+            observations = ()
+            analysis_errors.append(f"Face analysis failed: {error}")
 
         best_match = _strongest_match(observations, protected, match_threshold)
         content_signals = None
         if content_engine is not None and content_cache is not None:
-            content_signals = content_cache.load(
-                image.content_hash, content_engine.model_key
-            )
-            if content_signals is None:
-                content_signals = content_engine.analyse(image.path)
-                content_cache.save(
-                    image.content_hash, content_engine.model_key, content_signals
+            try:
+                content_signals = content_cache.load(
+                    image.content_hash, content_engine.model_key
                 )
-        if best_match is not None and best_match.is_confident:
+                if content_signals is None:
+                    content_signals = content_engine.analyse(image.path)
+                    content_cache.save(
+                        image.content_hash, content_engine.model_key, content_signals
+                    )
+            except Exception as error:
+                analysis_errors.append(f"Text analysis failed: {error}")
+                content_signals = None
+        if analysis_errors:
+            category: RecommendationCategory = "review"
+            reasons = tuple(analysis_errors) + (
+                "Analysis was incomplete; manual review required",
+            )
+        elif best_match is not None and best_match.is_confident:
             category: RecommendationCategory = "important"
             reasons = (
                 f"Protected person match: {best_match.cluster_id}",
@@ -222,7 +236,7 @@ def analyse_cleanup_folder(
                 prior,
                 category="suggested_for_deletion",
                 duplicate_of=keeper.path,
-                reasons=(
+                reasons=prior.reasons + (
                     "Exact duplicate",
                     f"Retained copy: {keeper.path}",
                 ),

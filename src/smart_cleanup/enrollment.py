@@ -130,6 +130,7 @@ def enroll_reference_folder(
     analysed_images = 0
     cached_images = 0
     samples: list[FaceSample] = []
+    seen_samples: set[tuple[str, int]] = set()
     for image in result.images:
         observations = cache.load(image.content_hash, engine.model_key)
         if observations is None:
@@ -138,10 +139,14 @@ def enroll_reference_folder(
             analysed_images += 1
         else:
             cached_images += 1
-        samples.extend(
-            FaceSample(image=image, face_index=index, observation=observation)
-            for index, observation in enumerate(observations)
-        )
+        for index, observation in enumerate(observations):
+            sample_key = (image.content_hash, index)
+            if sample_key in seen_samples:
+                continue
+            seen_samples.add(sample_key)
+            samples.append(
+                FaceSample(image=image, face_index=index, observation=observation)
+            )
 
     clusters = cluster_face_samples(tuple(samples), threshold=similarity_threshold)
     enrollment_run_id = PeopleStore(database_path).save_enrollment(

@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 from smart_cleanup.faces import FaceMatch
-from smart_cleanup.gui import format_bytes, recommendation_values
+from smart_cleanup.gui import adaptive_window_size, format_bytes, recommendation_values
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.models import ImageRecord
 
@@ -40,6 +40,10 @@ class GuiHelperTests(unittest.TestCase):
     def test_formats_bytes(self) -> None:
         self.assertEqual(format_bytes(0), "0.0 B")
         self.assertEqual(format_bytes(1024 * 1024), "1.0 MiB")
+
+    def test_window_size_adapts_to_small_and_large_screens(self) -> None:
+        self.assertEqual(adaptive_window_size(1366, 768), (1180, 668))
+        self.assertEqual(adaptive_window_size(800, 600), (720, 500))
 
 
 if __name__ == "__main__":

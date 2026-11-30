@@ -23,6 +23,7 @@ The complete product and technical plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md)
 - Manual Keep, Review, and Delete decisions that override recommendations
 - Copy or move segregation into `safe`, `review`, and `delete` subfolders
 - Audited, explicitly confirmed deletion through the operating-system recycle bin
+- Responsive desktop layout with dark and light themes
 
 All analysis stays on the computer. PhotoSift does not require API keys, cloud
 accounts, telemetry, or remote inference services.
@@ -230,6 +231,11 @@ The interface supports reference-folder enrolment, representative previews,
 multi-select Protect/Merge and Ignore actions, cleanup-folder analysis, category
 filters, recommendation reasons, selected-image previews, exact-duplicate
 comparison, and persistent Keep/Review/Delete selections.
+
+PhotoSift starts in dark mode. Use the **Light mode / Dark mode** button in the
+header to switch themes. The review layout adapts to smaller screens, keeps the
+preview pane readable, and preserves table selection and scroll position when
+decisions change.
 
 After reviewing decisions, **Segregate into folders** can either copy or move
 analysed images into `safe`, `review`, and `delete` subfolders. Copy is the

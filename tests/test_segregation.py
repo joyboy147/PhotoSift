@@ -9,7 +9,11 @@ from PIL import Image
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.models import ImageRecord
 from smart_cleanup.scanner import inspect_image
-from smart_cleanup.segregation import bucket_for, segregate_recommendations
+from smart_cleanup.segregation import (
+    _copy_verified,
+    bucket_for,
+    segregate_recommendations,
+)
 
 
 def recommendation(path: Path, root: Path, category: str) -> ImageRecommendation:
@@ -104,6 +108,21 @@ class SegregationTests(unittest.TestCase):
             failed = segregate_recommendations(root, (changed_item,), {}, mode="move")
             self.assertTrue(changed.exists())
             self.assertEqual(len(failed.failed), 1)
+
+    def test_verified_copy_refuses_to_overwrite_existing_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "source.png"
+            destination = root / "destination.png"
+            Image.new("RGB", (20, 20), "red").save(source)
+            Image.new("RGB", (20, 20), "blue").save(destination)
+            original = destination.read_bytes()
+            item = recommendation(source, root, "review")
+
+            with self.assertRaises(FileExistsError):
+                _copy_verified(source, destination, item.image.content_hash)
+
+            self.assertEqual(destination.read_bytes(), original)
 
 
 if __name__ == "__main__":

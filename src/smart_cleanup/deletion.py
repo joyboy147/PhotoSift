@@ -142,7 +142,9 @@ def build_deletion_plan(
                     "No recommendation from the latest cleanup analysis matches this file",
                 )
             )
-        elif category == "important":
+        elif category == "important" or any(
+            reason.startswith("Protected person match:") for reason in reasons
+        ):
             issues.append(
                 PlanIssue(
                     "warning",

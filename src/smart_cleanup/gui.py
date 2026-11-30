@@ -3,6 +3,7 @@ from __future__ import annotations
 import queue
 import threading
 import tkinter as tk
+import tkinter.font as tkfont
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
@@ -34,6 +35,12 @@ from smart_cleanup.deletion import (
 from smart_cleanup.segregation import SegregationResult, segregate_recommendations
 
 
+def adaptive_window_size(screen_width: int, screen_height: int) -> tuple[int, int]:
+    usable_width = max(640, screen_width - 80)
+    usable_height = max(480, screen_height - 100)
+    return min(1180, usable_width), min(800, usable_height)
+
+
 def format_bytes(value: int) -> str:
     amount = float(value)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
@@ -62,8 +69,17 @@ class PhotoSiftApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         self.root.title("PhotoSift")
-        self.root.geometry("1120x720")
-        self.root.minsize(900, 600)
+        width, height = adaptive_window_size(
+            self.root.winfo_screenwidth(), self.root.winfo_screenheight()
+        )
+        left = max(0, (self.root.winfo_screenwidth() - width) // 2)
+        top = max(0, (self.root.winfo_screenheight() - height) // 2)
+        self.root.geometry(f"{width}x{height}+{left}+{top}")
+        self.root.minsize(min(760, width), min(520, height))
+
+        self.style = ttk.Style(self.root)
+        self.style.theme_use("clam")
+        self.dark_mode = True
 
         self._app_icon = self._load_brand_image(128)
         self._brand_logo = self._load_brand_image(56)
@@ -88,6 +104,7 @@ class PhotoSiftApp:
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
 
         self._build_ui()
+        self._apply_theme()
         self.root.after(100, self._poll_workers)
 
     def _build_ui(self) -> None:
@@ -107,6 +124,10 @@ class PhotoSiftApp:
             brand_text,
             text="Private, local photo review and cleanup",
         ).pack(anchor="w")
+        self.theme_button = ttk.Button(
+            brand, text="Light mode", command=self._toggle_theme
+        )
+        self.theme_button.pack(side="right", anchor="center")
 
         configuration = ttk.LabelFrame(outer, text="Local project data", padding=8)
         configuration.pack(fill="x")
@@ -146,7 +167,6 @@ class PhotoSiftApp:
         configuration.columnconfigure(1, weight=1)
 
         notebook = ttk.Notebook(outer)
-        notebook.pack(fill="both", expand=True, pady=(12, 0))
         people_tab = ttk.Frame(notebook, padding=10)
         cleanup_tab = ttk.Frame(notebook, padding=10)
         notebook.add(people_tab, text="1. Protected people")
@@ -160,9 +180,128 @@ class PhotoSiftApp:
                 "Local-only: review decisions first. Segregation never overwrites files; "
                 "deletion uses the recycle bin after a separate safety audit."
             ),
-            foreground="#8a3d00",
+            style="Status.TLabel",
         )
-        footer.pack(anchor="w", pady=(8, 0))
+        footer.pack(side="bottom", fill="x", pady=(8, 0))
+        notebook.pack(fill="both", expand=True, pady=(12, 0))
+
+    def _toggle_theme(self) -> None:
+        self.dark_mode = not self.dark_mode
+        self._apply_theme()
+
+    def _apply_theme(self) -> None:
+        if self.dark_mode:
+            colors = {
+                "background": "#17191d",
+                "surface": "#22252b",
+                "field": "#2b2f36",
+                "foreground": "#f2f4f7",
+                "muted": "#b5bbc5",
+                "accent": "#d9dde4",
+                "selection": "#46515f",
+                "important": "#214333",
+                "review": "#4b4021",
+                "delete": "#4b2929",
+            }
+        else:
+            colors = {
+                "background": "#f4f5f7",
+                "surface": "#ffffff",
+                "field": "#ffffff",
+                "foreground": "#17191d",
+                "muted": "#555d68",
+                "accent": "#1f2937",
+                "selection": "#cfd8e3",
+                "important": "#e2f3e8",
+                "review": "#fff2c7",
+                "delete": "#f9dddd",
+            }
+        self._colors = colors
+        self.root.configure(background=colors["background"])
+        default_font = tkfont.nametofont("TkDefaultFont")
+        row_height = max(26, default_font.metrics("linespace") + 10)
+        self.style.configure(
+            ".", background=colors["background"], foreground=colors["foreground"]
+        )
+        self.style.configure("TFrame", background=colors["background"])
+        self.style.configure(
+            "TLabel", background=colors["background"], foreground=colors["foreground"]
+        )
+        self.style.configure(
+            "Status.TLabel",
+            background=colors["background"],
+            foreground=colors["muted"],
+        )
+        self.style.configure(
+            "TLabelframe", background=colors["background"], foreground=colors["foreground"]
+        )
+        self.style.configure(
+            "TLabelframe.Label",
+            background=colors["background"],
+            foreground=colors["foreground"],
+        )
+        self.style.configure(
+            "TButton", background=colors["field"], foreground=colors["foreground"]
+        )
+        self.style.map(
+            "TButton",
+            background=[("active", colors["selection"]), ("disabled", colors["surface"])],
+            foreground=[("disabled", colors["muted"])],
+        )
+        for widget_style in ("TEntry", "TSpinbox", "TCombobox"):
+            self.style.configure(
+                widget_style,
+                fieldbackground=colors["field"],
+                background=colors["field"],
+                foreground=colors["foreground"],
+                arrowcolor=colors["foreground"],
+            )
+        self.style.configure(
+            "TNotebook", background=colors["background"], borderwidth=0
+        )
+        self.style.configure(
+            "TNotebook.Tab",
+            background=colors["surface"],
+            foreground=colors["foreground"],
+            padding=(14, 8),
+        )
+        self.style.map(
+            "TNotebook.Tab", background=[("selected", colors["selection"])]
+        )
+        self.style.configure(
+            "Treeview",
+            background=colors["field"],
+            fieldbackground=colors["field"],
+            foreground=colors["foreground"],
+            rowheight=row_height,
+        )
+        self.style.configure(
+            "Treeview.Heading",
+            background=colors["surface"],
+            foreground=colors["foreground"],
+            padding=(6, 5),
+        )
+        self.style.map(
+            "Treeview",
+            background=[("selected", colors["selection"])],
+            foreground=[("selected", colors["foreground"])],
+        )
+        if hasattr(self, "cleanup_tree"):
+            self.cleanup_tree.tag_configure(
+                "important", background=colors["important"], foreground=colors["foreground"]
+            )
+            self.cleanup_tree.tag_configure(
+                "review", background=colors["review"], foreground=colors["foreground"]
+            )
+            self.cleanup_tree.tag_configure(
+                "suggested_for_deletion",
+                background=colors["delete"],
+                foreground=colors["foreground"],
+            )
+        if hasattr(self, "theme_button"):
+            self.theme_button.configure(
+                text="Light mode" if self.dark_mode else "Dark mode"
+            )
 
     @staticmethod
     def _load_brand_image(size: int) -> ImageTk.PhotoImage | None:
@@ -196,11 +335,11 @@ class PhotoSiftApp:
         )
 
         body = ttk.Panedwindow(tab, orient="horizontal")
-        body.pack(fill="both", expand=True)
         table_frame = ttk.Frame(body)
         preview_frame = ttk.LabelFrame(body, text="Representative image", padding=8)
         body.add(table_frame, weight=4)
         body.add(preview_frame, weight=2)
+        body.pack(fill="both", expand=True)
 
         columns = ("faces", "decision", "label", "path")
         self.cluster_tree = ttk.Treeview(
@@ -281,17 +420,18 @@ class PhotoSiftApp:
         category_filter.bind("<<ComboboxSelected>>", lambda _event: self._render_cleanup())
 
         body = ttk.Panedwindow(tab, orient="horizontal")
-        body.pack(fill="both", expand=True)
         table_frame = ttk.Frame(body)
         preview_frame = ttk.LabelFrame(body, text="Image review", padding=8)
         body.add(table_frame, weight=5)
         body.add(preview_frame, weight=2)
 
-        columns = ("decision", "file", "faces", "match", "size", "reasons", "path")
-        self.cleanup_tree = ttk.Treeview(
-            table_frame, columns=columns, show="tree headings", selectmode="extended"
+        columns = (
+            "category", "decision", "file", "faces", "match", "size", "reasons", "path"
         )
-        self.cleanup_tree.heading("#0", text="Category")
+        self.cleanup_tree = ttk.Treeview(
+            table_frame, columns=columns, show="headings", selectmode="extended"
+        )
+        self.cleanup_tree.heading("category", text="Category")
         self.cleanup_tree.heading("decision", text="Your decision")
         self.cleanup_tree.heading("file", text="File")
         self.cleanup_tree.heading("faces", text="Faces")
@@ -299,7 +439,7 @@ class PhotoSiftApp:
         self.cleanup_tree.heading("size", text="Size")
         self.cleanup_tree.heading("reasons", text="Reasons")
         self.cleanup_tree.heading("path", text="Full path")
-        self.cleanup_tree.column("#0", width=145, stretch=False)
+        self.cleanup_tree.column("category", width=175, minwidth=150, stretch=False)
         self.cleanup_tree.column("decision", width=105, stretch=False)
         self.cleanup_tree.column("file", width=180)
         self.cleanup_tree.column("faces", width=55, stretch=False, anchor="center")
@@ -322,11 +462,6 @@ class PhotoSiftApp:
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
         self.cleanup_tree.bind("<<TreeviewSelect>>", self._show_cleanup_preview)
-        self.cleanup_tree.tag_configure("important", background="#e7f6e7")
-        self.cleanup_tree.tag_configure("review", background="#fff8dd")
-        self.cleanup_tree.tag_configure(
-            "suggested_for_deletion", background="#fde9e7"
-        )
 
         preview_images = ttk.Frame(preview_frame)
         preview_images.pack(fill="both", expand=True)
@@ -345,43 +480,68 @@ class PhotoSiftApp:
         )
         self.cleanup_duplicate_preview.pack(fill="both", expand=True, pady=(8, 0))
         self.cleanup_detail_label = ttk.Label(
-            preview_frame, text="", wraplength=300, justify="left"
+            preview_frame, text="", wraplength=320, justify="left"
         )
         self.cleanup_detail_label.pack(fill="x", pady=(8, 0))
+        preview_frame.bind(
+            "<Configure>",
+            lambda event: self.cleanup_detail_label.configure(
+                wraplength=max(260, event.width - 24)
+            ),
+        )
 
-        actions = ttk.Frame(tab)
-        actions.pack(fill="x", pady=(8, 0))
-        ttk.Label(actions, text="Selections are saved locally; nothing is deleted.").pack(
-            side="left"
-        )
-        self.keep_button = ttk.Button(
-            actions, text="Mark Keep", command=lambda: self._set_cleanup_decision("keep")
-        )
-        self.keep_button.pack(side="right")
-        self.review_button = ttk.Button(
+        actions = ttk.LabelFrame(tab, text="Review actions", padding=8)
+        actions.pack(side="bottom", fill="x", pady=(8, 0))
+        ttk.Label(
             actions,
+            text=(
+                "Select one or more rows, then record your decision. "
+                "Selections are saved locally; nothing is deleted automatically."
+            ),
+            style="Status.TLabel",
+        ).pack(fill="x", anchor="w", pady=(0, 6))
+        decision_row = ttk.Frame(actions)
+        decision_row.pack(fill="x")
+        self.keep_button = ttk.Button(
+            decision_row, text="Mark Safe", command=lambda: self._set_cleanup_decision("keep")
+        )
+        self.keep_button.pack(side="left")
+        self.review_button = ttk.Button(
+            decision_row,
             text="Mark Review",
             command=lambda: self._set_cleanup_decision("review"),
         )
-        self.review_button.pack(side="right", padx=8)
+        self.review_button.pack(side="left", padx=8)
         self.delete_select_button = ttk.Button(
-            actions,
-            text="Select for deletion",
+            decision_row,
+            text="Mark Delete",
             command=lambda: self._set_cleanup_decision("delete"),
         )
-        self.delete_select_button.pack(side="right")
+        self.delete_select_button.pack(side="left")
         self.clear_decision_button = ttk.Button(
-            actions, text="Clear decision", command=self._clear_cleanup_decision
+            decision_row, text="Clear decision", command=self._clear_cleanup_decision
         )
-        self.clear_decision_button.pack(side="right", padx=8)
+        self.clear_decision_button.pack(side="left", padx=8)
+        workflow_row = ttk.Frame(actions)
+        workflow_row.pack(fill="x", pady=(7, 0))
         self.plan_button = ttk.Button(
-            actions, text="Preview deletion plan", command=self._start_deletion_plan
+            workflow_row, text="Preview deletion plan", command=self._start_deletion_plan
         )
-        self.plan_button.pack(side="right", padx=8)
+        self.plan_button.pack(side="left")
         self.segregate_button = ttk.Button(
-            actions, text="Segregate into folders…", command=self._show_segregation_dialog
+            workflow_row,
+            text="Segregate into folders…",
+            command=self._show_segregation_dialog,
         )
-        self.segregate_button.pack(side="right", padx=8)
+        self.segregate_button.pack(side="left", padx=8)
+        body.pack(fill="both", expand=True)
+        self.root.after_idle(lambda: self._set_review_sash(body, tab))
+
+    @staticmethod
+    def _set_review_sash(body: ttk.Panedwindow, tab: ttk.Frame) -> None:
+        width = tab.winfo_width()
+        if width > 1:
+            body.sashpos(0, round(width * 0.68))
 
     def _choose_database(self) -> None:
         selected = filedialog.asksaveasfilename(
@@ -403,13 +563,20 @@ class PhotoSiftApp:
         if selected:
             self.cleanup_var.set(selected)
 
-    def _face_engine(self) -> OpenCvFaceEngine:
-        threshold = float(self.face_threshold_var.get())
-        min_size = int(self.min_face_size_var.get())
+    def _face_settings(self) -> tuple[float, int]:
+        try:
+            threshold = float(self.face_threshold_var.get())
+            min_size = int(self.min_face_size_var.get())
+        except (tk.TclError, ValueError) as error:
+            raise ValueError("face confidence and minimum size must be numbers") from error
         if not 0.5 <= threshold <= 0.99:
             raise ValueError("face confidence must be between 0.50 and 0.99")
         if not 10 <= min_size <= 200:
             raise ValueError("minimum face size must be between 10 and 200 pixels")
+        return threshold, min_size
+
+    @staticmethod
+    def _face_engine(threshold: float, min_size: int) -> OpenCvFaceEngine:
         return OpenCvFaceEngine(
             DEFAULT_DETECTOR_MODEL,
             DEFAULT_RECOGNIZER_MODEL,
@@ -423,9 +590,16 @@ class PhotoSiftApp:
             messagebox.showwarning("Reference folder required", "Select a reference folder.")
             return
         database = self.database_var.get().strip()
+        try:
+            threshold, min_size = self._face_settings()
+        except ValueError as error:
+            messagebox.showwarning("Invalid face settings", str(error))
+            return
         self.cluster_status_var.set("Analysing reference faces…")
         self._run_background(
-            lambda: enroll_reference_folder(folder, database, self._face_engine()),
+            lambda: enroll_reference_folder(
+                folder, database, self._face_engine(threshold, min_size)
+            ),
             self._enrollment_finished,
         )
 
@@ -522,12 +696,17 @@ class PhotoSiftApp:
             messagebox.showwarning("Cleanup folder required", "Select a cleanup folder.")
             return
         database = self.database_var.get().strip()
+        try:
+            threshold, min_size = self._face_settings()
+        except ValueError as error:
+            messagebox.showwarning("Invalid face settings", str(error))
+            return
         self.cleanup_status_var.set("Matching cleanup images against protected people…")
         self._run_background(
             lambda: analyse_cleanup_folder(
                 folder,
                 database,
-                self._face_engine(),
+                self._face_engine(threshold, min_size),
                 content_engine=OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL),
             ),
             self._cleanup_finished,
@@ -550,6 +729,9 @@ class PhotoSiftApp:
         self._update_decision_summary()
 
     def _render_cleanup(self) -> None:
+        selected_ids = tuple(self.cleanup_tree.selection())
+        focused_id = self.cleanup_tree.focus()
+        scroll_position = self.cleanup_tree.yview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
         selected_filter = self.category_filter_var.get().lower().replace(" ", "_")
         for path, item in sorted(self._recommendations.items()):
@@ -561,10 +743,16 @@ class PhotoSiftApp:
                 "",
                 "end",
                 iid=path,
-                text=values[0],
-                values=(decision.title(), *values[1:]),
+                values=(values[0], decision.title(), *values[1:]),
                 tags=(item.category,),
             )
+        visible_ids = set(self.cleanup_tree.get_children())
+        restored = [item_id for item_id in selected_ids if item_id in visible_ids]
+        if restored:
+            self.cleanup_tree.selection_set(restored)
+        if focused_id in visible_ids:
+            self.cleanup_tree.focus(focused_id)
+        self.cleanup_tree.yview_moveto(scroll_position)
 
     def _selected_recommendations(self) -> list[ImageRecommendation]:
         return [
@@ -1039,13 +1227,17 @@ class PhotoSiftApp:
             while True:
                 succeeded, value, callback = self._work_queue.get_nowait()
                 self._set_busy(False)
-                if succeeded:
-                    callback(value)
-                else:
-                    messagebox.showerror("Analysis failed", str(value))
+                try:
+                    if succeeded:
+                        callback(value)
+                    else:
+                        messagebox.showerror("Operation failed", str(value))
+                except Exception as error:
+                    messagebox.showerror("Could not display result", str(error))
         except queue.Empty:
             pass
-        self.root.after(100, self._poll_workers)
+        finally:
+            self.root.after(100, self._poll_workers)
 
 
 def main() -> int:

@@ -5,6 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
+from smart_cleanup.image_io import decode_opencv_image
+
 
 @dataclass(frozen=True, slots=True)
 class ContentSignals:
@@ -69,9 +71,7 @@ class OpenCvTextGraphicEngine:
     def analyse(self, image_path: str | Path) -> ContentSignals:
         cv2 = self._cv2
         np = self._np
-        image = cv2.imread(str(Path(image_path)))
-        if image is None:
-            raise ValueError(f"could not decode image: {image_path}")
+        image = decode_opencv_image(cv2, np, image_path)
         resized = cv2.resize(image, (self._input_size, self._input_size))
         boxes, scores = self._model.detect(resized)
         region_count = len(boxes)
