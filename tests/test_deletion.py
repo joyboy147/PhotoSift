@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.decisions import DecisionStore
 from smart_cleanup.deletion import (
     build_deletion_plan,
@@ -24,7 +23,7 @@ def seed_recommendations(root: Path, database: Path, category_by_name: dict[str,
     scan_id = ScanDatabase(database).save_scan(
         result.root, result.role, result.images, result.failures
     )
-    with sqlite3.connect(database) as connection:
+    with connect_database(database) as connection:
         cursor = connection.execute(
             """
             INSERT INTO cleanup_analysis_runs(scan_id, model_key, match_threshold)
@@ -124,9 +123,9 @@ class DeletionPlanTests(unittest.TestCase):
 
             result = move_plan_to_trash(plan, database, trash=moved.append)
 
-            self.assertEqual(moved, [str(second)])
+            self.assertEqual([Path(path).resolve() for path in moved], [second.resolve()])
             self.assertEqual(result.trashed, (second,))
-            with sqlite3.connect(database) as connection:
+            with connect_database(database) as connection:
                 mode, status = connection.execute(
                     "SELECT mode, status FROM deletion_operations WHERE id = ?",
                     (result.operation_id,),

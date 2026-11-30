@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from smart_cleanup.cleanup import analyse_cleanup_folder
+from smart_cleanup.database import connect_database
 from smart_cleanup.enrollment import enroll_reference_folder
 from smart_cleanup.faces import FaceObservation
 from smart_cleanup.people_store import PeopleStore
@@ -102,7 +102,7 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(summary.analysed_images, 2)
             self.assertEqual(summary.cached_images, 2)
 
-            with sqlite3.connect(database) as connection:
+            with connect_database(database) as connection:
                 persisted = connection.execute(
                     "SELECT COUNT(*) FROM cleanup_recommendations WHERE run_id = ?",
                     (summary.cleanup_run_id,),

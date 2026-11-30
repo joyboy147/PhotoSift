@@ -26,9 +26,14 @@ class ContentTests(unittest.TestCase):
     def test_real_model_distinguishes_coloured_quote_from_white_document(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            font = ImageFont.truetype(
-                "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", 52
+            font_paths = (
+                Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
+                Path("C:/Windows/Fonts/arialbd.ttf"),
             )
+            font_path = next((path for path in font_paths if path.is_file()), None)
+            if font_path is None:
+                self.skipTest("no supported bold test font is installed")
+            font = ImageFont.truetype(str(font_path), 52)
 
             quote = Image.new("RGB", (900, 900), (30, 60, 110))
             quote_draw = ImageDraw.Draw(quote)

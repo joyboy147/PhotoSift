@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -8,6 +7,7 @@ from pathlib import Path
 from PIL import Image
 
 from smart_cleanup.service import analyse_folder
+from smart_cleanup.database import connect_database
 
 
 class ServiceTests(unittest.TestCase):
@@ -23,7 +23,7 @@ class ServiceTests(unittest.TestCase):
 
             self.assertEqual(first.scan_id, 1)
             self.assertEqual(second.scan_id, 2)
-            with sqlite3.connect(database) as connection:
+            with connect_database(database) as connection:
                 file_count = connection.execute("SELECT COUNT(*) FROM files").fetchone()[0]
                 scan_count = connection.execute("SELECT COUNT(*) FROM scans").fetchone()[0]
             self.assertEqual(file_count, 1)
