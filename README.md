@@ -240,6 +240,13 @@ configuration out of the main workflow. The review table focuses on
 Recommendation, Your decision, File, and Why; technical details remain in the
 preview panel.
 
+Essential keyboard shortcuts are available on Windows and Linux: `Ctrl+1`,
+`Ctrl+2`, and `Ctrl+3` switch workflow steps; `Ctrl+O` chooses the current
+step's folder; `Ctrl+Enter` finds people or analyses photos; `Ctrl+A` selects
+all visible rows; and `Alt+I`, `Alt+R`, and `Alt+D` assign Important, Review,
+and Delete. `Esc` closes the active dialog. Shortcuts do not run while typing
+in a field, and there is no direct shortcut for a file operation.
+
 After reviewing decisions, **Create organized folders** can either copy or move
 analysed images into `safe`, `review`, and `delete` subfolders. By default,
 each existing folder receives its own buckets—for example,

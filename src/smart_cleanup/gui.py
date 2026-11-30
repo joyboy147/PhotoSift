@@ -153,8 +153,81 @@ class PhotoSiftApp:
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
 
         self._build_ui()
+        self._bind_shortcuts()
         self._change_theme()
         self.root.after(100, self._poll_workers)
+
+    def _bind_shortcuts(self) -> None:
+        bindings: tuple[tuple[str, Callable[[tk.Event[tk.Misc]], str | None]], ...] = (
+            ("<Control-Key-1>", lambda event: self._shortcut_step(event, 0)),
+            ("<Control-Key-2>", lambda event: self._shortcut_step(event, 1)),
+            ("<Control-Key-3>", lambda event: self._shortcut_step(event, 2)),
+            ("<Control-o>", self._shortcut_choose_folder),
+            ("<Control-Return>", self._shortcut_primary_action),
+            ("<Control-a>", self._shortcut_select_all),
+            ("<Alt-i>", lambda event: self._shortcut_decision(event, "keep")),
+            ("<Alt-r>", lambda event: self._shortcut_decision(event, "review")),
+            ("<Alt-d>", lambda event: self._shortcut_decision(event, "delete")),
+            ("<Escape>", self._shortcut_escape),
+        )
+        for sequence, callback in bindings:
+            self.root.bind_all(sequence, callback, add="+")
+
+    def _shortcut_blocked(self, event: tk.Event[tk.Misc]) -> bool:
+        return event.widget.winfo_toplevel() is not self.root or isinstance(
+            event.widget, (tk.Entry, ttk.Entry, ttk.Spinbox, ttk.Combobox)
+        )
+
+    def _shortcut_step(self, event: tk.Event[tk.Misc], index: int) -> str | None:
+        if self._shortcut_blocked(event):
+            return None
+        self.notebook.select(index)
+        return "break"
+
+    def _shortcut_choose_folder(self, event: tk.Event[tk.Misc]) -> str | None:
+        if self._shortcut_blocked(event):
+            return None
+        if self.notebook.index("current") == 0:
+            self._choose_reference()
+        else:
+            self._choose_cleanup()
+        return "break"
+
+    def _shortcut_primary_action(self, event: tk.Event[tk.Misc]) -> str | None:
+        if self._shortcut_blocked(event):
+            return None
+        step = self.notebook.index("current")
+        if step == 0:
+            self._start_enrollment()
+        elif step == 1:
+            self._start_cleanup()
+        return "break"
+
+    def _shortcut_select_all(self, event: tk.Event[tk.Misc]) -> str | None:
+        if self._shortcut_blocked(event):
+            return None
+        step = self.notebook.index("current")
+        tree = self.cluster_tree if step == 0 else self.cleanup_tree if step == 1 else None
+        if tree is not None:
+            tree.selection_set(tree.get_children())
+            tree.focus_set()
+        return "break"
+
+    def _shortcut_decision(
+        self, event: tk.Event[tk.Misc], decision: UserDecision
+    ) -> str | None:
+        if self._shortcut_blocked(event):
+            return None
+        if self.notebook.index("current") == 1:
+            self._set_cleanup_decision(decision)
+        return "break"
+
+    def _shortcut_escape(self, event: tk.Event[tk.Misc]) -> str | None:
+        window = event.widget.winfo_toplevel()
+        if window is not self.root and isinstance(window, tk.Toplevel):
+            window.destroy()
+            return "break"
+        return None
 
     def _build_ui(self) -> None:
         outer = ttk.Frame(self.root, padding=12)
