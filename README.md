@@ -238,12 +238,16 @@ preview pane readable, and preserves table selection and scroll position when
 decisions change.
 
 After reviewing decisions, **Segregate into folders** can either copy or move
-analysed images into `safe`, `review`, and `delete` subfolders. Copy is the
-recommended default. Existing folders are reused, existing files are never
+analysed images into `safe`, `review`, and `delete` subfolders. By default,
+each existing folder receives its own buckets—for example,
+`Album/Trip/photo.jpg` becomes `Album/Trip/safe/photo.jpg`. A root-level layout
+is also available. Copy is the recommended mode. Existing folders are reused,
+symlinked or conflicting bucket paths are refused, existing files are never
 overwritten, and the `delete` folder is only a review bucket—it does not delete
 anything. Explicit user decisions override the recommendation; without an
 override, Important maps to `safe`, uncertain images map to `review`, and
-deletion suggestions map to `delete`.
+deletion suggestions map to `delete`. Generated bucket folders are excluded
+from later cleanup scans.
 
 Preview a deletion safety audit from the command line:
 

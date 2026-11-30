@@ -76,13 +76,44 @@ class SegregationTests(unittest.TestCase):
             self.assertTrue(important.exists())
             self.assertTrue(review.exists())
             self.assertTrue(delete.exists())
-            self.assertTrue((root / "safe" / "album" / "family.png").exists())
+            self.assertTrue((root / "album" / "safe" / "family.png").exists())
             self.assertTrue((root / "safe" / "unknown.png").exists())
             self.assertTrue((root / "delete" / "meme.png").exists())
 
             repeated = segregate_recommendations(root, items, {}, mode="copy")
             self.assertEqual(len(repeated.completed), 1)
             self.assertEqual(len(repeated.skipped), 2)
+
+    def test_root_layout_remains_available(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            album = root / "album"
+            album.mkdir()
+            photo = album / "photo.png"
+            Image.new("RGB", (20, 20), "green").save(photo)
+            item = recommendation(photo, root, "important")
+
+            result = segregate_recommendations(
+                root, (item,), {}, mode="copy", layout="root"
+            )
+
+            self.assertFalse(result.failed)
+            self.assertTrue((root / "safe" / "album" / "photo.png").exists())
+
+    def test_bucket_symlink_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root / "outside"
+            outside.mkdir()
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20), "green").save(photo)
+            (root / "safe").symlink_to(outside, target_is_directory=True)
+            item = recommendation(photo, root, "important")
+
+            result = segregate_recommendations(root, (item,), {}, mode="copy")
+
+            self.assertEqual(len(result.failed), 1)
+            self.assertFalse((outside / "photo.png").exists())
 
     def test_move_avoids_overwrite_and_rejects_changed_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

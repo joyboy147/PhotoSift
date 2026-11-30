@@ -7,6 +7,7 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
+from smart_cleanup.buckets import is_bucket_name
 from smart_cleanup.models import FolderRole, ImageRecord, ScanFailure, ScanResult
 
 
@@ -14,13 +15,14 @@ SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 HASH_CHUNK_SIZE = 1024 * 1024
 
 
-def _candidate_files(root: Path) -> Iterator[Path]:
+def _candidate_files(root: Path, *, skip_buckets: bool = False) -> Iterator[Path]:
     """Yield supported regular files without following directory symlinks."""
     for current, directories, filenames in os.walk(root, followlinks=False):
         directories[:] = sorted(
             name
             for name in directories
             if not (Path(current) / name).is_symlink()
+            and not (skip_buckets and is_bucket_name(name))
         )
         for name in sorted(filenames):
             path = Path(current) / name
@@ -70,11 +72,22 @@ def scan_folder(folder: str | Path, role: FolderRole = "cleanup") -> ScanResult:
 
     images: list[ImageRecord] = []
     failures: list[ScanFailure] = []
-    for path in _candidate_files(root):
+    for path in _candidate_files(root, skip_buckets=role == "cleanup"):
         try:
             images.append(inspect_image(path, root, role))
-        except (OSError, ValueError, UnidentifiedImageError) as error:
-            failures.append(ScanFailure(path=path.resolve(), reason=str(error)))
+        except (
+            OSError,
+            ValueError,
+            EOFError,
+            SyntaxError,
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+        ) as error:
+            failures.append(
+                ScanFailure(
+                    path=path.resolve(), reason=str(error) or type(error).__name__
+                )
+            )
 
     return ScanResult(
         root=root,

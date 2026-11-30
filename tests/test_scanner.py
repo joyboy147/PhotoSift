@@ -66,6 +66,17 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(result.role, "reference")
         self.assertEqual(result.images[0].role, "reference")
 
+    def test_cleanup_scan_skips_generated_bucket_folders_at_any_depth(self) -> None:
+        self._image("photo.png")
+        self._image("album/safe/already-sorted.png")
+        self._image("review/already-reviewed.png")
+
+        cleanup = scan_folder(self.root, role="cleanup")
+        reference = scan_folder(self.root, role="reference")
+
+        self.assertEqual([item.path.name for item in cleanup.images], ["photo.png"])
+        self.assertEqual(len(reference.images), 3)
+
 
 if __name__ == "__main__":
     unittest.main()

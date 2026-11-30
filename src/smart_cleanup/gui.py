@@ -33,6 +33,15 @@ from smart_cleanup.deletion import (
     record_dry_run,
 )
 from smart_cleanup.segregation import SegregationResult, segregate_recommendations
+from smart_cleanup.theme import (
+    DARK,
+    THEME_LABELS,
+    apply_theme as apply_app_theme,
+    category_colours,
+    label_for,
+    style_toplevel,
+    theme_for_label,
+)
 
 
 def adaptive_window_size(screen_width: int, screen_height: int) -> tuple[int, int]:
@@ -77,8 +86,7 @@ class PhotoSiftApp:
         self.root.geometry(f"{width}x{height}+{left}+{top}")
         self.root.minsize(min(760, width), min(520, height))
 
-        self.style = ttk.Style(self.root)
-        self.style.theme_use("clam")
+        self.style = apply_app_theme(self.root, DARK)
         self.dark_mode = True
 
         self._app_icon = self._load_brand_image(128)
@@ -95,6 +103,7 @@ class PhotoSiftApp:
         self.category_filter_var = tk.StringVar(value="All")
         self.face_threshold_var = tk.DoubleVar(value=0.92)
         self.min_face_size_var = tk.IntVar(value=16)
+        self.theme_var = tk.StringVar(value=label_for(DARK))
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
         self._busy = False
         self._cluster_items: dict[str, SavedCluster] = {}
@@ -104,7 +113,7 @@ class PhotoSiftApp:
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
 
         self._build_ui()
-        self._apply_theme()
+        self._change_theme()
         self.root.after(100, self._poll_workers)
 
     def _build_ui(self) -> None:
@@ -124,10 +133,16 @@ class PhotoSiftApp:
             brand_text,
             text="Private, local photo review and cleanup",
         ).pack(anchor="w")
-        self.theme_button = ttk.Button(
-            brand, text="Light mode", command=self._toggle_theme
+        self.theme_box = ttk.Combobox(
+            brand,
+            textvariable=self.theme_var,
+            values=list(THEME_LABELS.values()),
+            state="readonly",
+            width=14,
         )
-        self.theme_button.pack(side="right", anchor="center")
+        self.theme_box.pack(side="right", anchor="center")
+        self.theme_box.bind("<<ComboboxSelected>>", self._change_theme)
+        ttk.Label(brand, text="Theme:").pack(side="right", padx=(0, 6))
 
         configuration = ttk.LabelFrame(outer, text="Local project data", padding=8)
         configuration.pack(fill="x")
@@ -188,6 +203,47 @@ class PhotoSiftApp:
     def _toggle_theme(self) -> None:
         self.dark_mode = not self.dark_mode
         self._apply_theme()
+
+    def _change_theme(self, _event: object | None = None) -> None:
+        theme = theme_for_label(self.theme_var.get())
+        self.style = apply_app_theme(self.root, theme)
+        default_font = tkfont.nametofont("TkDefaultFont")
+        self.style.configure(
+            "Treeview", rowheight=max(26, default_font.metrics("linespace") + 10)
+        )
+        if hasattr(self, "cleanup_tree"):
+            for tag, colours in category_colours(theme).items():
+                self.cleanup_tree.tag_configure(tag, **colours)
+
+    @staticmethod
+    def _wrap_to(label: ttk.Label, container: tk.Misc, margin: int = 36) -> None:
+        container.bind(
+            "<Configure>",
+            lambda event: label.configure(wraplength=max(180, event.width - margin)),
+            add="+",
+        )
+
+    @staticmethod
+    def _init_sash(paned: ttk.Panedwindow, ratio: float) -> None:
+        state = {"done": False}
+
+        def place(_event: object | None = None) -> None:
+            width = paned.winfo_width()
+            if state["done"] or width < 200:
+                return
+            try:
+                paned.sashpos(0, round(width * ratio))
+            except tk.TclError:
+                return
+            state["done"] = True
+
+        paned.bind("<Configure>", place, add="+")
+        paned.after(200, place)
+
+    @staticmethod
+    def _column_width(character_count: int) -> int:
+        font = tkfont.nametofont("TkDefaultFont")
+        return font.measure("0") * character_count + 24
 
     def _apply_theme(self) -> None:
         if self.dark_mode:
@@ -340,6 +396,7 @@ class PhotoSiftApp:
         body.add(table_frame, weight=4)
         body.add(preview_frame, weight=2)
         body.pack(fill="both", expand=True)
+        self._init_sash(body, 0.66)
 
         columns = ("faces", "decision", "label", "path")
         self.cluster_tree = ttk.Treeview(
@@ -370,6 +427,7 @@ class PhotoSiftApp:
             justify="center",
         )
         self.cluster_preview.pack(fill="both", expand=True)
+        self._wrap_to(self.cluster_preview, preview_frame)
 
         decisions = ttk.Frame(tab)
         decisions.pack(fill="x", pady=(8, 0))
@@ -439,14 +497,23 @@ class PhotoSiftApp:
         self.cleanup_tree.heading("size", text="Size")
         self.cleanup_tree.heading("reasons", text="Reasons")
         self.cleanup_tree.heading("path", text="Full path")
-        self.cleanup_tree.column("category", width=175, minwidth=150, stretch=False)
-        self.cleanup_tree.column("decision", width=105, stretch=False)
-        self.cleanup_tree.column("file", width=180)
-        self.cleanup_tree.column("faces", width=55, stretch=False, anchor="center")
-        self.cleanup_tree.column("match", width=180)
-        self.cleanup_tree.column("size", width=80, stretch=False)
-        self.cleanup_tree.column("reasons", width=360)
-        self.cleanup_tree.column("path", width=360)
+        cw = self._column_width
+        self.cleanup_tree.column(
+            "category", width=cw(23), minwidth=cw(23), stretch=False
+        )
+        self.cleanup_tree.column(
+            "decision", width=cw(14), minwidth=cw(14), stretch=False
+        )
+        self.cleanup_tree.column("file", width=cw(24), minwidth=cw(18))
+        self.cleanup_tree.column(
+            "faces", width=cw(7), minwidth=cw(7), stretch=False, anchor="center"
+        )
+        self.cleanup_tree.column("match", width=cw(22), minwidth=cw(18))
+        self.cleanup_tree.column(
+            "size", width=cw(11), minwidth=cw(11), stretch=False
+        )
+        self.cleanup_tree.column("reasons", width=cw(40), minwidth=cw(24))
+        self.cleanup_tree.column("path", width=cw(40), minwidth=cw(24))
         yscroll = ttk.Scrollbar(
             table_frame, orient="vertical", command=self.cleanup_tree.yview
         )
@@ -535,7 +602,7 @@ class PhotoSiftApp:
         )
         self.segregate_button.pack(side="left", padx=8)
         body.pack(fill="both", expand=True)
-        self.root.after_idle(lambda: self._set_review_sash(body, tab))
+        self._init_sash(body, 0.68)
 
     @staticmethod
     def _set_review_sash(body: ttk.Panedwindow, tab: ttk.Frame) -> None:
@@ -732,6 +799,7 @@ class PhotoSiftApp:
         selected_ids = tuple(self.cleanup_tree.selection())
         focused_id = self.cleanup_tree.focus()
         scroll_position = self.cleanup_tree.yview()[0]
+        horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
         selected_filter = self.category_filter_var.get().lower().replace(" ", "_")
         for path, item in sorted(self._recommendations.items()):
@@ -753,6 +821,7 @@ class PhotoSiftApp:
         if focused_id in visible_ids:
             self.cleanup_tree.focus(focused_id)
         self.cleanup_tree.yview_moveto(scroll_position)
+        self.cleanup_tree.xview_moveto(horizontal_position)
 
     def _selected_recommendations(self) -> list[ImageRecommendation]:
         return [
@@ -818,8 +887,9 @@ class PhotoSiftApp:
             messagebox.showwarning("Analyse first", "Analyse a cleanup folder first.")
             return
         dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
         dialog.title("Segregate reviewed images")
-        dialog.geometry("560x330")
+        dialog.geometry("600x500")
         dialog.transient(self.root)
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=16)
@@ -840,6 +910,40 @@ class PhotoSiftApp:
             wraplength=520,
             justify="left",
         ).pack(fill="x", pady=(10, 14))
+        ttk.Label(
+            frame,
+            text="Where should the folders go?",
+            font=("TkDefaultFont", 10, "bold"),
+        ).pack(anchor="w")
+        layout_var = tk.StringVar(value="nested")
+        ttk.Radiobutton(
+            frame,
+            text="Inside each existing folder (recommended)",
+            variable=layout_var,
+            value="nested",
+        ).pack(anchor="w", pady=(4, 0))
+        ttk.Label(
+            frame,
+            text="Album/Trip/photo.jpg  →  Album/Trip/safe/photo.jpg",
+            style="Status.TLabel",
+        ).pack(anchor="w", padx=(24, 0))
+        ttk.Radiobutton(
+            frame,
+            text="One set of folders in the selected root",
+            variable=layout_var,
+            value="root",
+        ).pack(anchor="w", pady=(6, 0))
+        ttk.Label(
+            frame,
+            text="Album/Trip/photo.jpg  →  safe/Album/Trip/photo.jpg",
+            style="Status.TLabel",
+        ).pack(anchor="w", padx=(24, 0))
+
+        ttk.Label(
+            frame,
+            text="What should happen to the files?",
+            font=("TkDefaultFont", 10, "bold"),
+        ).pack(anchor="w", pady=(14, 0))
         mode_var = tk.StringVar(value="copy")
         ttk.Radiobutton(
             frame,
@@ -860,6 +964,7 @@ class PhotoSiftApp:
 
         def begin() -> None:
             mode = mode_var.get()
+            layout = layout_var.get()
             if mode == "move" and not messagebox.askyesno(
                 "Confirm moving files",
                 "Move every analysed image into safe, review, or delete subfolders? "
@@ -873,7 +978,11 @@ class PhotoSiftApp:
             dialog.destroy()
             self._run_background(
                 lambda: segregate_recommendations(
-                    root, recommendations, decisions, mode=mode  # type: ignore[arg-type]
+                    root,
+                    recommendations,
+                    decisions,
+                    mode=mode,  # type: ignore[arg-type]
+                    layout=layout,  # type: ignore[arg-type]
                 ),
                 self._segregation_finished,
             )
@@ -996,6 +1105,7 @@ class PhotoSiftApp:
     def _show_deletion_plan(self, result: tuple[DeletionPlan, int]) -> None:
         plan, operation_id = result
         window = tk.Toplevel(self.root)
+        style_toplevel(window)
         window.title(f"Deletion plan — dry run #{operation_id}")
         window.geometry("960x540")
         window.transient(self.root)
@@ -1100,6 +1210,7 @@ class PhotoSiftApp:
         self, plan: DeletionPlan, plan_window: tk.Toplevel
     ) -> None:
         dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
         dialog.title("Confirm recycle-bin operation")
         dialog.geometry("560x360")
         dialog.transient(self.root)
