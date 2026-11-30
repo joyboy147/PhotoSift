@@ -23,34 +23,153 @@ The complete product and technical plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md)
 All analysis stays on the computer. PhotoSift does not require API keys, cloud
 accounts, telemetry, or remote inference services.
 
-## Install
+## Installation
 
-Python 3.11+ and `uv` are required. From the repository root:
+PhotoSift currently runs from source. Python 3.11 or newer and
+[`uv`](https://docs.astral.sh/uv/getting-started/installation/) are required.
+
+### 1. Download and extract PhotoSift
+
+Download the repository ZIP from GitHub and extract it completely. Open a
+terminal inside the extracted folder—the folder containing `pyproject.toml`.
+Do not run commands from inside the ZIP preview.
+
+Alternatively, clone it with Git:
 
 ```bash
-UV_CACHE_DIR=/tmp/smart-cleanup-uv uv sync --locked
+git clone https://github.com/joyboy147/PhotoSift.git
+cd PhotoSift
 ```
 
-Face and text model binaries are local runtime assets and are intentionally not
-stored in Git. See `models/README.md` for the expected files and sources.
+### 2. Install Python dependencies
 
-## Run from the repository
+Linux and Windows PowerShell:
+
+```text
+uv sync --locked
+```
+
+This creates a private `.venv` for PhotoSift. Do not copy another user's
+`.venv`; it contains machine-specific paths.
+
+On Ubuntu/Debian, install Tkinter if the GUI reports that `tkinter` is missing:
 
 ```bash
-PYTHONPATH=src python3 -m smart_cleanup scan /path/to/cleanup/folder
+sudo apt install python3-tk
+```
+
+### 3. Download the local AI models
+
+Model binaries are intentionally excluded from GitHub. Download these three
+files from the official OpenCV Model Zoo:
+
+| File | Purpose | Official download |
+| --- | --- | --- |
+| `face_detection_yunet_2023mar.onnx` | Detect faces | [Download YuNet](https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx) |
+| `face_recognition_sface_2021dec.onnx` | Compare protected faces | [Download SFace](https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx) |
+| `text_detection_en_ppocrv3_2023may.onnx` | Detect quote/meme text layouts | [Download PP-OCR](https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx) |
+
+Place them directly inside the existing `models` folder. The final layout must
+be exactly:
+
+```text
+PhotoSift/
+├── models/
+│   ├── face_detection_yunet_2023mar.onnx
+│   ├── face_recognition_sface_2021dec.onnx
+│   └── text_detection_en_ppocrv3_2023may.onnx
+├── pyproject.toml
+└── README.md
+```
+
+Avoid accidental paths such as `PhotoSift/models/models/...`, and remove any
+browser-added suffix such as ` (1)` from the filenames.
+
+Linux users can download all three from the repository root with:
+
+```bash
+mkdir -p models
+curl -L "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -o models/face_detection_yunet_2023mar.onnx
+curl -L "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -o models/face_recognition_sface_2021dec.onnx
+curl -L "https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx" -o models/text_detection_en_ppocrv3_2023may.onnx
+```
+
+Windows PowerShell users can run:
+
+```powershell
+New-Item -ItemType Directory -Force models | Out-Null
+Invoke-WebRequest "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -OutFile "models/face_detection_yunet_2023mar.onnx"
+Invoke-WebRequest "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -OutFile "models/face_recognition_sface_2021dec.onnx"
+Invoke-WebRequest "https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx" -OutFile "models/text_detection_en_ppocrv3_2023may.onnx"
+```
+
+Expected SHA-256 checksums:
+
+```text
+8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  face_detection_yunet_2023mar.onnx
+0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79  face_recognition_sface_2021dec.onnx
+03f550c6b406fda8bf54bd8327815f6c7e2edd98cea02348c93d879254366587  text_detection_en_ppocrv3_2023may.onnx
+```
+
+### 4. Verify the installation
+
+Linux:
+
+```bash
+ls -lh models/face_detection_yunet_2023mar.onnx \
+  models/face_recognition_sface_2021dec.onnx \
+  models/text_detection_en_ppocrv3_2023may.onnx
+.venv/bin/smart-cleanup doctor
+```
+
+Windows PowerShell:
+
+```powershell
+Get-Item "models/face_detection_yunet_2023mar.onnx", "models/face_recognition_sface_2021dec.onnx", "models/text_detection_en_ppocrv3_2023may.onnx"
+.venv\Scripts\smart-cleanup.exe doctor
+```
+
+The file-listing command must show all three models. `doctor` then confirms the
+Python/OpenCV runtime and the CPU-first configuration.
+
+## Run the GUI
+
+Linux:
+
+```bash
+.venv/bin/smart-cleanup-gui
+```
+
+Windows PowerShell:
+
+```powershell
+.venv\Scripts\smart-cleanup-gui.exe
+```
+
+Run these commands from the PhotoSift repository folder. If a model-not-found
+message appears, return to step 3 and check the model path and filename.
+
+## Use the CLI
+
+The examples below use Linux paths. On Windows, replace
+`.venv/bin/smart-cleanup` with `.venv\Scripts\smart-cleanup.exe` and quote paths
+that contain spaces.
+
+```bash
+.venv/bin/smart-cleanup scan /path/to/cleanup/folder
 ```
 
 Use a custom database or JSON output:
 
 ```bash
-PYTHONPATH=src python3 -m smart_cleanup scan /path/to/folder \
+.venv/bin/smart-cleanup scan /path/to/folder \
   --database /path/to/results.sqlite3 --json
 ```
 
 Inspect the runtime configuration:
 
 ```bash
-PYTHONPATH=src python3 -m smart_cleanup doctor
+.venv/bin/smart-cleanup doctor
 ```
 
 Enrol an optional reference folder and create anonymous face clusters:
@@ -101,13 +220,7 @@ files. Confident protected-person matches are marked Important, uncertain or
 absent matches remain Review, and redundant exact copies can be Suggested for
 deletion while one copy is always retained. Use `--json` for per-file reasons.
 
-## Desktop interface
-
-Launch the Windows/Linux interface from the project environment:
-
-```bash
-.venv/bin/smart-cleanup-gui
-```
+## Desktop workflow
 
 The interface supports reference-folder enrolment, representative previews,
 multi-select Protect/Merge and Ignore actions, cleanup-folder analysis, category
@@ -152,6 +265,6 @@ so unchanged files do not require repeated inference.
 ## Run tests
 
 ```bash
-PYTHONPATH=src python3 -m unittest discover -s tests -v
+.venv/bin/python -m unittest discover -s tests -v
 ```
 
