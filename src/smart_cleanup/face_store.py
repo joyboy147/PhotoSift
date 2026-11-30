@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-import sqlite3
 import struct
 from collections.abc import Sequence
 from pathlib import Path
 
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.faces import FaceObservation
 
 
@@ -30,7 +29,7 @@ class FaceCache:
     def load(
         self, content_hash: str, model_key: str
     ) -> tuple[FaceObservation, ...] | None:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             analysis = connection.execute(
                 """
                 SELECT face_count FROM face_analyses
@@ -68,7 +67,7 @@ class FaceCache:
         model_key: str,
         observations: Sequence[FaceObservation],
     ) -> None:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute("PRAGMA foreign_keys = ON")
             connection.execute(
                 """

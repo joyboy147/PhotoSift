@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.decisions import DecisionStore
 from smart_cleanup.models import ImageRecord
 from smart_cleanup.scanner import scan_folder, sha256_file
@@ -84,7 +83,7 @@ def _latest_recommendations(
 
     database = ScanDatabase(database_path)
     database.initialize()
-    with sqlite3.connect(database.path) as connection:
+    with connect_database(database.path) as connection:
         run = connection.execute(
             """
             SELECT r.id
@@ -196,7 +195,7 @@ def record_dry_run(plan: DeletionPlan, database_path: str | Path) -> int:
     database = ScanDatabase(database_path)
     database.initialize()
     status = "completed" if plan.can_execute else "failed"
-    with sqlite3.connect(database.path) as connection:
+    with connect_database(database.path) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
         cursor = connection.execute(
             """
@@ -253,7 +252,7 @@ def move_plan_to_trash(
 
     database = ScanDatabase(database_path)
     database.initialize()
-    with sqlite3.connect(database.path) as connection:
+    with connect_database(database.path) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
         cursor = connection.execute(
             """
@@ -300,7 +299,7 @@ def move_plan_to_trash(
             trashed.append(path)
             outcome = "trashed"
             message = None
-        with sqlite3.connect(database.path) as connection:
+        with connect_database(database.path) as connection:
             connection.execute(
                 """
                 UPDATE deletion_operation_items
@@ -319,7 +318,7 @@ def move_plan_to_trash(
                 )
 
     status = "completed" if not failed else "partial" if trashed else "failed"
-    with sqlite3.connect(database.path) as connection:
+    with connect_database(database.path) as connection:
         connection.execute(
             "UPDATE deletion_operations SET status = ? WHERE id = ?",
             (status, operation_id),

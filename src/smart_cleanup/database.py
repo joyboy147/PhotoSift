@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterable
+from contextlib import contextmanager
 from pathlib import Path
 
 from smart_cleanup.models import ImageRecord, ScanFailure
@@ -190,13 +191,24 @@ CREATE TABLE IF NOT EXISTS deletion_operation_items (
 """
 
 
+@contextmanager
+def connect_database(path: str | Path):
+    """Yield a transactional SQLite connection and always close it."""
+    connection = sqlite3.connect(path)
+    try:
+        with connection:
+            yield connection
+    finally:
+        connection.close()
+
+
 class ScanDatabase:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path).expanduser().resolve()
         self.path.parent.mkdir(parents=True, exist_ok=True)
 
     def initialize(self) -> None:
-        with sqlite3.connect(self.path) as connection:
+        with connect_database(self.path) as connection:
             connection.executescript(SCHEMA)
 
     def save_scan(
@@ -207,7 +219,7 @@ class ScanDatabase:
         failures: Iterable[ScanFailure],
     ) -> int:
         self.initialize()
-        with sqlite3.connect(self.path) as connection:
+        with connect_database(self.path) as connection:
             cursor = connection.execute(
                 "INSERT INTO scans(root_path, role) VALUES (?, ?)",
                 (str(root), role),

@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 
 from smart_cleanup.content import ContentSignals
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 
 
 class ContentCache:
@@ -13,7 +12,7 @@ class ContentCache:
         self.database.initialize()
 
     def load(self, content_hash: str, model_key: str) -> ContentSignals | None:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             row = connection.execute(
                 """
                 SELECT text_region_count, text_area_ratio, white_ratio,
@@ -37,7 +36,7 @@ class ContentCache:
     def save(
         self, content_hash: str, model_key: str, signals: ContentSignals
     ) -> None:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute(
                 """
                 INSERT INTO content_analyses(

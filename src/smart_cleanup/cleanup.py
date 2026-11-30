@@ -1,12 +1,11 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.duplicates import find_exact_duplicates
 from smart_cleanup.face_store import FaceCache
 from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
@@ -78,7 +77,7 @@ def _persist_cleanup_run(
 ) -> int:
     database = ScanDatabase(database_path)
     database.initialize()
-    with sqlite3.connect(database.path) as connection:
+    with connect_database(database.path) as connection:
         connection.execute("PRAGMA foreign_keys = ON")
         cursor = connection.execute(
             """

@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.face_store import _decode_embedding
 from smart_cleanup.faces import Embedding
 
@@ -44,7 +43,7 @@ class PeopleStore:
         similarity_threshold: float,
         clusters: Sequence[PersonCluster],
     ) -> int:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute("PRAGMA foreign_keys = ON")
             cursor = connection.execute(
                 """
@@ -90,7 +89,7 @@ class PeopleStore:
             return run_id
 
     def latest_run_id(self) -> int | None:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             row = connection.execute("SELECT MAX(id) FROM enrollment_runs").fetchone()
         return None if row is None or row[0] is None else int(row[0])
 
@@ -98,7 +97,7 @@ class PeopleStore:
         selected_run = run_id if run_id is not None else self.latest_run_id()
         if selected_run is None:
             return ()
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             rows = connection.execute(
                 """
                 SELECT c.run_id, c.cluster_id, c.representative_path, c.face_count,
@@ -138,7 +137,7 @@ class PeopleStore:
         if selected_run is None:
             raise ValueError("no enrollment run exists")
 
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute("PRAGMA foreign_keys = ON")
             placeholders = ",".join("?" for _ in cluster_ids)
             rows = connection.execute(
@@ -225,7 +224,7 @@ class PeopleStore:
         selected_run = run_id if run_id is not None else self.latest_run_id()
         if selected_run is None:
             raise ValueError("no enrollment run exists")
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute("PRAGMA foreign_keys = ON")
             model_key_row = connection.execute(
                 "SELECT model_key FROM enrollment_runs WHERE id = ?", (selected_run,)
@@ -284,7 +283,7 @@ class PeopleStore:
             )
 
     def list_protected_people(self) -> tuple[ProtectedPerson, ...]:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             rows = connection.execute(
                 """
                 SELECT p.id, p.label, COUNT(e.face_index)
@@ -307,7 +306,7 @@ class PeopleStore:
     def load_protected_embeddings(
         self, model_key: str | None = None
     ) -> dict[str, list[Embedding]]:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             rows = connection.execute(
                 """
                 SELECT p.id, p.label, o.embedding_dimensions, o.embedding

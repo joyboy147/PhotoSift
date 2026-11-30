@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from smart_cleanup.database import ScanDatabase
+from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.models import ImageRecord
 
 
@@ -28,7 +27,7 @@ class DecisionStore:
     def set(self, image: ImageRecord, decision: UserDecision) -> None:
         if decision not in {"keep", "review", "delete"}:
             raise ValueError(f"unsupported decision: {decision}")
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute(
                 """
                 INSERT INTO file_decisions(absolute_path, content_hash, decision)
@@ -41,7 +40,7 @@ class DecisionStore:
             )
 
     def clear(self, image: ImageRecord) -> None:
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             connection.execute(
                 """
                 DELETE FROM file_decisions
@@ -54,7 +53,7 @@ class DecisionStore:
         requested = {(str(item.path), item.content_hash) for item in images}
         if not requested:
             return {}
-        with sqlite3.connect(self.database.path) as connection:
+        with connect_database(self.database.path) as connection:
             rows = connection.execute(
                 "SELECT absolute_path, content_hash, decision FROM file_decisions"
             ).fetchall()
