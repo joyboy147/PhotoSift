@@ -124,7 +124,8 @@ class DeletionPlanTests(unittest.TestCase):
             result = move_plan_to_trash(plan, database, trash=moved.append)
 
             self.assertEqual([Path(path).resolve() for path in moved], [second.resolve()])
-            self.assertEqual(result.trashed, (second,))
+            self.assertEqual(len(result.trashed), 1)
+            self.assertTrue(result.trashed[0].samefile(second))
             with connect_database(database) as connection:
                 mode, status = connection.execute(
                     "SELECT mode, status FROM deletion_operations WHERE id = ?",
