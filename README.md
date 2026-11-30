@@ -227,17 +227,20 @@ deletion while one copy is always retained. Use `--json` for per-file reasons.
 
 ## Desktop workflow
 
-The interface supports reference-folder enrolment, representative previews,
-multi-select Protect/Merge and Ignore actions, cleanup-folder analysis, category
-filters, recommendation reasons, selected-image previews, exact-duplicate
-comparison, and persistent Keep/Review/Delete selections.
+The interface follows three steps: **People**, **Review**, and **Organize**.
+Choose a Reference folder and use **Find people**, then confirm one detected
+group with **Protect selected** or combine multiple groups belonging to the
+same person with **Merge selected**. **Ignore selected** only excludes a group
+from protected people; it never removes a photo. The Review step uses the
+consistent choices **Important**, **Review**, and **Delete**.
 
-PhotoSift starts in dark mode. Use the **Light mode / Dark mode** button in the
-header to switch themes. The review layout adapts to smaller screens, keeps the
-preview pane readable, and preserves table selection and scroll position when
-decisions change.
+PhotoSift starts in dark mode. Theme, local database location, face confidence,
+and minimum face size are available under **Settings**, keeping technical
+configuration out of the main workflow. The review table focuses on
+Recommendation, Your decision, File, and Why; technical details remain in the
+preview panel.
 
-After reviewing decisions, **Segregate into folders** can either copy or move
+After reviewing decisions, **Create organized folders** can either copy or move
 analysed images into `safe`, `review`, and `delete` subfolders. By default,
 each existing folder receives its own buckets—for example,
 `Album/Trip/photo.jpg` becomes `Album/Trip/safe/photo.jpg`. A root-level layout
@@ -256,7 +259,7 @@ Preview a deletion safety audit from the command line:
   --database photosift.sqlite3
 ```
 
-The GUI's **Preview deletion plan** action shows the same audit. It verifies
+The GUI's **Review deletion plan** action shows the same audit. It verifies
 current content hashes, blocks plans that select every identical copy, warns for
 protected-person and manual Review selections, and records the dry run in
 SQLite. If the plan passes, the GUI can move the selected files to the operating

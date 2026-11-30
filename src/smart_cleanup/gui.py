@@ -44,6 +44,41 @@ from smart_cleanup.theme import (
 )
 
 
+class ToolTip:
+    """Small accessible hover/focus hint for controls that need explanation."""
+
+    def __init__(self, widget: tk.Widget, text: str) -> None:
+        self.widget = widget
+        self.text = text
+        self.window: tk.Toplevel | None = None
+        widget.bind("<Enter>", self._show, add="+")
+        widget.bind("<Leave>", self._hide, add="+")
+        widget.bind("<FocusIn>", self._show, add="+")
+        widget.bind("<FocusOut>", self._hide, add="+")
+
+    def _show(self, _event: object | None = None) -> None:
+        if self.window is not None:
+            return
+        self.window = tk.Toplevel(self.widget)
+        self.window.wm_overrideredirect(True)
+        self.window.wm_geometry(
+            f"+{self.widget.winfo_rootx() + 12}+{self.widget.winfo_rooty() + self.widget.winfo_height() + 6}"
+        )
+        style_toplevel(self.window)
+        ttk.Label(
+            self.window,
+            text=self.text,
+            padding=(9, 6),
+            wraplength=360,
+            justify="left",
+        ).pack()
+
+    def _hide(self, _event: object | None = None) -> None:
+        if self.window is not None:
+            self.window.destroy()
+            self.window = None
+
+
 def adaptive_window_size(screen_width: int, screen_height: int) -> tuple[int, int]:
     usable_width = max(640, screen_width - 80)
     usable_height = max(480, screen_height - 100)
@@ -63,8 +98,13 @@ def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
     match = ""
     if item.best_match is not None:
         match = f"{item.best_match.cluster_id} ({item.best_match.similarity:.3f})"
+    category = {
+        "important": "Important",
+        "review": "Review",
+        "suggested_for_deletion": "Delete",
+    }.get(item.category, item.category.replace("_", " ").title())
     return (
-        item.category.replace("_", " ").title(),
+        category,
         item.image.path.name,
         str(item.face_count),
         match,
@@ -133,67 +173,29 @@ class PhotoSiftApp:
             brand_text,
             text="Private, local photo review and cleanup",
         ).pack(anchor="w")
-        self.theme_box = ttk.Combobox(
-            brand,
-            textvariable=self.theme_var,
-            values=list(THEME_LABELS.values()),
-            state="readonly",
-            width=14,
+        ttk.Button(brand, text="Settings", command=self._show_settings).pack(
+            side="right", anchor="center"
         )
-        self.theme_box.pack(side="right", anchor="center")
-        self.theme_box.bind("<<ComboboxSelected>>", self._change_theme)
-        ttk.Label(brand, text="Theme:").pack(side="right", padx=(0, 6))
-
-        configuration = ttk.LabelFrame(outer, text="Local project data", padding=8)
-        configuration.pack(fill="x")
-        ttk.Label(configuration, text="Database").grid(row=0, column=0, sticky="w")
-        ttk.Entry(configuration, textvariable=self.database_var).grid(
-            row=0, column=1, columnspan=3, sticky="ew", padx=8
-        )
-        ttk.Button(configuration, text="Browse…", command=self._choose_database).grid(
-            row=0, column=4
-        )
-        ttk.Label(configuration, text="Face confidence").grid(
-            row=1, column=0, sticky="w", pady=(8, 0)
-        )
-        ttk.Spinbox(
-            configuration,
-            from_=0.80,
-            to=0.99,
-            increment=0.01,
-            textvariable=self.face_threshold_var,
-            width=8,
-        ).grid(row=1, column=1, sticky="w", padx=8, pady=(8, 0))
-        ttk.Label(configuration, text="Minimum face size (pixels)").grid(
-            row=1, column=2, sticky="e", padx=(12, 0), pady=(8, 0)
-        )
-        ttk.Spinbox(
-            configuration,
-            from_=10,
-            to=80,
-            increment=2,
-            textvariable=self.min_face_size_var,
-            width=8,
-        ).grid(row=1, column=3, sticky="w", padx=8, pady=(8, 0))
         ttk.Label(
-            configuration,
-            text="Balanced defaults: lower confidence/size finds more faces but may add false detections.",
-        ).grid(row=1, column=4, sticky="w", padx=(8, 0), pady=(8, 0))
-        configuration.columnconfigure(1, weight=1)
+            brand, text="All analysis stays on this computer", style="Status.TLabel"
+        ).pack(side="right", padx=(0, 14))
 
-        notebook = ttk.Notebook(outer)
+        self.notebook = ttk.Notebook(outer)
+        notebook = self.notebook
         people_tab = ttk.Frame(notebook, padding=10)
         cleanup_tab = ttk.Frame(notebook, padding=10)
-        notebook.add(people_tab, text="1. Protected people")
-        notebook.add(cleanup_tab, text="2. Cleanup review")
+        organize_tab = ttk.Frame(notebook, padding=10)
+        notebook.add(people_tab, text="1. People")
+        notebook.add(cleanup_tab, text="2. Review")
+        notebook.add(organize_tab, text="3. Organize")
         self._build_people_tab(people_tab)
         self._build_cleanup_tab(cleanup_tab)
+        self._build_organize_tab(organize_tab)
 
         footer = ttk.Label(
             outer,
             text=(
-                "Local-only: review decisions first. Segregation never overwrites files; "
-                "deletion uses the recycle bin after a separate safety audit."
+                "Local-only. Nothing is moved or deleted until you choose an action in Organize."
             ),
             style="Status.TLabel",
         )
@@ -371,17 +373,28 @@ class PhotoSiftApp:
             return None
 
     def _build_people_tab(self, tab: ttk.Frame) -> None:
+        ttk.Label(
+            tab, text="Choose people to protect", font=("TkDefaultFont", 14, "bold")
+        ).pack(anchor="w")
+        ttk.Label(
+            tab,
+            text=(
+                "Select a Reference folder containing examples of people whose photos "
+                "PhotoSift should protect. You will confirm the detected groups below."
+            ),
+            style="Status.TLabel",
+        ).pack(fill="x", anchor="w", pady=(2, 10))
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
         ttk.Label(controls, text="Reference folder").grid(row=0, column=0, sticky="w")
         ttk.Entry(controls, textvariable=self.reference_var).grid(
             row=0, column=1, sticky="ew", padx=8
         )
-        ttk.Button(controls, text="Browse…", command=self._choose_reference).grid(
+        ttk.Button(controls, text="Browse...", command=self._choose_reference).grid(
             row=0, column=2
         )
         self.enroll_button = ttk.Button(
-            controls, text="Enrol faces", command=self._start_enrollment
+            controls, text="Find people", command=self._start_enrollment
         )
         self.enroll_button.grid(row=0, column=3, padx=(8, 0))
         controls.columnconfigure(1, weight=1)
@@ -436,29 +449,45 @@ class PhotoSiftApp:
             side="left", padx=8
         )
         self.protect_button = ttk.Button(
-            decisions, text="Protect / merge selected", command=self._protect_selected
+            decisions, text="Protect selected", command=self._protect_selected
         )
         self.protect_button.pack(side="left")
+        self.merge_button = ttk.Button(
+            decisions, text="Merge selected", command=self._merge_selected
+        )
+        self.merge_button.pack(side="left", padx=(8, 0))
         self.ignore_button = ttk.Button(
             decisions, text="Ignore selected", command=self._ignore_selected
         )
         self.ignore_button.pack(side="left", padx=8)
+        self._ignore_tooltip = ToolTip(
+            self.ignore_button,
+            "Excludes this detected face group from protected people. It does not delete or ignore any photos during cleanup.",
+        )
         ttk.Button(decisions, text="Refresh", command=self._refresh_clusters).pack(
             side="right"
         )
 
     def _build_cleanup_tab(self, tab: ttk.Frame) -> None:
+        ttk.Label(
+            tab, text="Review a photo folder", font=("TkDefaultFont", 14, "bold")
+        ).pack(anchor="w")
+        ttk.Label(
+            tab,
+            text="PhotoSift recommends a category; you remain in control of every decision.",
+            style="Status.TLabel",
+        ).pack(fill="x", anchor="w", pady=(2, 10))
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
         ttk.Label(controls, text="Cleanup folder").grid(row=0, column=0, sticky="w")
         ttk.Entry(controls, textvariable=self.cleanup_var).grid(
             row=0, column=1, sticky="ew", padx=8
         )
-        ttk.Button(controls, text="Browse…", command=self._choose_cleanup).grid(
+        ttk.Button(controls, text="Browse...", command=self._choose_cleanup).grid(
             row=0, column=2
         )
         self.cleanup_button = ttk.Button(
-            controls, text="Analyse safely", command=self._start_cleanup
+            controls, text="Analyze photos", command=self._start_cleanup
         )
         self.cleanup_button.grid(row=0, column=3, padx=(8, 0))
         controls.columnconfigure(1, weight=1)
@@ -470,7 +499,7 @@ class PhotoSiftApp:
         category_filter = ttk.Combobox(
             summary_row,
             textvariable=self.category_filter_var,
-            values=("All", "Important", "Review", "Suggested For Deletion"),
+            values=("All", "Important", "Review", "Delete"),
             state="readonly",
             width=24,
         )
@@ -487,15 +516,19 @@ class PhotoSiftApp:
             "category", "decision", "file", "faces", "match", "size", "reasons", "path"
         )
         self.cleanup_tree = ttk.Treeview(
-            table_frame, columns=columns, show="headings", selectmode="extended"
+            table_frame,
+            columns=columns,
+            displaycolumns=("category", "decision", "file", "reasons"),
+            show="headings",
+            selectmode="extended",
         )
-        self.cleanup_tree.heading("category", text="Category")
+        self.cleanup_tree.heading("category", text="Recommendation")
         self.cleanup_tree.heading("decision", text="Your decision")
         self.cleanup_tree.heading("file", text="File")
         self.cleanup_tree.heading("faces", text="Faces")
         self.cleanup_tree.heading("match", text="Best protected match")
         self.cleanup_tree.heading("size", text="Size")
-        self.cleanup_tree.heading("reasons", text="Reasons")
+        self.cleanup_tree.heading("reasons", text="Why")
         self.cleanup_tree.heading("path", text="Full path")
         cw = self._column_width
         self.cleanup_tree.column(
@@ -517,15 +550,9 @@ class PhotoSiftApp:
         yscroll = ttk.Scrollbar(
             table_frame, orient="vertical", command=self.cleanup_tree.yview
         )
-        xscroll = ttk.Scrollbar(
-            table_frame, orient="horizontal", command=self.cleanup_tree.xview
-        )
-        self.cleanup_tree.configure(
-            yscrollcommand=yscroll.set, xscrollcommand=xscroll.set
-        )
+        self.cleanup_tree.configure(yscrollcommand=yscroll.set)
         self.cleanup_tree.grid(row=0, column=0, sticky="nsew")
         yscroll.grid(row=0, column=1, sticky="ns")
-        xscroll.grid(row=1, column=0, sticky="ew")
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
         self.cleanup_tree.bind("<<TreeviewSelect>>", self._show_cleanup_preview)
@@ -570,18 +597,18 @@ class PhotoSiftApp:
         decision_row = ttk.Frame(actions)
         decision_row.pack(fill="x")
         self.keep_button = ttk.Button(
-            decision_row, text="Mark Safe", command=lambda: self._set_cleanup_decision("keep")
+            decision_row, text="Important", command=lambda: self._set_cleanup_decision("keep")
         )
         self.keep_button.pack(side="left")
         self.review_button = ttk.Button(
             decision_row,
-            text="Mark Review",
+            text="Review",
             command=lambda: self._set_cleanup_decision("review"),
         )
         self.review_button.pack(side="left", padx=8)
         self.delete_select_button = ttk.Button(
             decision_row,
-            text="Mark Delete",
+            text="Delete",
             command=lambda: self._set_cleanup_decision("delete"),
         )
         self.delete_select_button.pack(side="left")
@@ -589,20 +616,112 @@ class PhotoSiftApp:
             decision_row, text="Clear decision", command=self._clear_cleanup_decision
         )
         self.clear_decision_button.pack(side="left", padx=8)
-        workflow_row = ttk.Frame(actions)
-        workflow_row.pack(fill="x", pady=(7, 0))
-        self.plan_button = ttk.Button(
-            workflow_row, text="Preview deletion plan", command=self._start_deletion_plan
-        )
-        self.plan_button.pack(side="left")
-        self.segregate_button = ttk.Button(
-            workflow_row,
-            text="Segregate into folders…",
-            command=self._show_segregation_dialog,
-        )
-        self.segregate_button.pack(side="left", padx=8)
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
+
+    def _build_organize_tab(self, tab: ttk.Frame) -> None:
+        ttk.Label(
+            tab, text="Organize reviewed photos", font=("TkDefaultFont", 14, "bold")
+        ).pack(anchor="w")
+        ttk.Label(
+            tab,
+            text=(
+                "Create safe, review, and delete folders from your Important, Review, "
+                "and Delete choices. Existing files are never overwritten."
+            ),
+            style="Status.TLabel",
+        ).pack(fill="x", anchor="w", pady=(2, 18))
+
+        organize = ttk.LabelFrame(tab, text="Create organized folders", padding=14)
+        organize.pack(fill="x")
+        ttk.Label(
+            organize,
+            text=(
+                "Copying is recommended because the original files stay where they are. "
+                "You can choose Copy or Move and preview the folder layout in the next dialog."
+            ),
+            wraplength=820,
+            justify="left",
+        ).pack(anchor="w", fill="x")
+        self.segregate_button = ttk.Button(
+            organize,
+            text="Create organized folders...",
+            command=self._show_segregation_dialog,
+        )
+        self.segregate_button.pack(anchor="w", pady=(12, 0))
+
+        danger = ttk.LabelFrame(tab, text="Delete reviewed files", padding=14)
+        danger.pack(fill="x", pady=(18, 0))
+        ttk.Label(
+            danger,
+            text=(
+                "Only photos you marked Delete are considered. PhotoSift performs a fresh "
+                "safety audit and shows a plan before anything goes to the Recycle Bin."
+            ),
+            wraplength=820,
+            justify="left",
+        ).pack(anchor="w", fill="x")
+        self.plan_button = ttk.Button(
+            danger, text="Review deletion plan...", command=self._start_deletion_plan
+        )
+        self.plan_button.pack(anchor="w", pady=(12, 0))
+
+    def _show_settings(self) -> None:
+        dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
+        dialog.title("PhotoSift settings")
+        dialog.geometry("680x440")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Settings", font=("TkDefaultFont", 14, "bold")).pack(anchor="w")
+
+        general = ttk.LabelFrame(frame, text="General", padding=10)
+        general.pack(fill="x", pady=(12, 0))
+        ttk.Label(general, text="Theme").grid(row=0, column=0, sticky="w")
+        self.theme_box = ttk.Combobox(
+            general,
+            textvariable=self.theme_var,
+            values=list(THEME_LABELS.values()),
+            state="readonly",
+            width=18,
+        )
+        self.theme_box.grid(row=0, column=1, sticky="w", padx=10)
+        self.theme_box.bind("<<ComboboxSelected>>", self._change_theme)
+
+        data = ttk.LabelFrame(frame, text="Data and privacy", padding=10)
+        data.pack(fill="x", pady=(12, 0))
+        ttk.Label(data, text="Local database").grid(row=0, column=0, sticky="w")
+        ttk.Entry(data, textvariable=self.database_var, state="readonly").grid(
+            row=0, column=1, sticky="ew", padx=10
+        )
+        ttk.Button(data, text="Change...", command=self._choose_database).grid(row=0, column=2)
+        ttk.Label(
+            data,
+            text="Stores protected faces and review decisions locally; it never contains image files.",
+            style="Status.TLabel",
+        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        data.columnconfigure(1, weight=1)
+
+        advanced = ttk.LabelFrame(frame, text="Advanced face detection", padding=10)
+        advanced.pack(fill="x", pady=(12, 0))
+        ttk.Label(advanced, text="Face confidence").grid(row=0, column=0, sticky="w")
+        ttk.Spinbox(
+            advanced, from_=0.80, to=0.99, increment=0.01,
+            textvariable=self.face_threshold_var, width=8,
+        ).grid(row=0, column=1, sticky="w", padx=10)
+        ttk.Label(advanced, text="Minimum face size (pixels)").grid(row=0, column=2, sticky="w")
+        ttk.Spinbox(
+            advanced, from_=10, to=80, increment=2,
+            textvariable=self.min_face_size_var, width=8,
+        ).grid(row=0, column=3, sticky="w", padx=10)
+        ttk.Label(
+            advanced,
+            text="Lower values may find more faces but can also introduce false detections.",
+            style="Status.TLabel",
+        ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Button(frame, text="Close", command=dialog.destroy).pack(side="bottom", anchor="e")
 
     @staticmethod
     def _set_review_sash(body: ttk.Panedwindow, tab: ttk.Frame) -> None:
@@ -662,7 +781,7 @@ class PhotoSiftApp:
         except ValueError as error:
             messagebox.showwarning("Invalid face settings", str(error))
             return
-        self.cluster_status_var.set("Analysing reference faces…")
+        self.cluster_status_var.set("Analyzing reference faces...")
         self._run_background(
             lambda: enroll_reference_folder(
                 folder, database, self._face_engine(threshold, min_size)
@@ -710,9 +829,30 @@ class PhotoSiftApp:
 
     def _protect_selected(self) -> None:
         selected = self._selected_clusters()
-        if not selected:
-            messagebox.showwarning("Select clusters", "Select one or more clusters.")
+        if len(selected) != 1:
+            messagebox.showwarning(
+                "Select one person",
+                "Select exactly one detected group to protect. Use Merge selected when multiple groups show the same person.",
+            )
             return
+        self._save_protected_clusters(selected, "Protected person saved")
+
+    def _merge_selected(self) -> None:
+        selected = self._selected_clusters()
+        if len(selected) < 2:
+            messagebox.showwarning(
+                "Select multiple groups",
+                "Select two or more groups belonging to the same person, then choose Merge selected.",
+            )
+            return
+        if not messagebox.askyesno(
+            "Merge detected groups",
+            f"Treat these {len(selected)} groups as the same protected person? Use this for different ages or appearances of one person.",
+        ):
+            return
+        self._save_protected_clusters(selected, "Groups merged and protected")
+
+    def _save_protected_clusters(self, selected: list[str], title: str) -> None:
         try:
             person_id = PeopleStore(self.database_var.get().strip()).protect_clusters(
                 selected, label=self.person_label_var.get().strip() or None
@@ -723,7 +863,7 @@ class PhotoSiftApp:
         self.person_label_var.set("")
         self._refresh_clusters()
         messagebox.showinfo(
-            "Protected person saved",
+            title,
             f"Saved protected person #{person_id} from {len(selected)} cluster(s).",
         )
 
@@ -768,7 +908,7 @@ class PhotoSiftApp:
         except ValueError as error:
             messagebox.showwarning("Invalid face settings", str(error))
             return
-        self.cleanup_status_var.set("Matching cleanup images against protected people…")
+        self.cleanup_status_var.set("Matching cleanup images against protected people...")
         self._run_background(
             lambda: analyse_cleanup_folder(
                 folder,
@@ -801,7 +941,12 @@ class PhotoSiftApp:
         scroll_position = self.cleanup_tree.yview()[0]
         horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
-        selected_filter = self.category_filter_var.get().lower().replace(" ", "_")
+        selected_filter = {
+            "All": "all",
+            "Important": "important",
+            "Review": "review",
+            "Delete": "suggested_for_deletion",
+        }.get(self.category_filter_var.get(), "all")
         for path, item in sorted(self._recommendations.items()):
             if selected_filter != "all" and item.category != selected_filter:
                 continue
@@ -901,7 +1046,7 @@ class PhotoSiftApp:
         ttk.Label(
             frame,
             text=(
-                "Your Keep/Review/Delete decisions override the app's recommendation. "
+                "Your Important/Review/Delete decisions override the app's recommendation. "
                 "Unmarked Important images go to safe; uncertain images go to review; "
                 "deletion suggestions go to delete. Existing folders are reused and "
                 "existing files are never overwritten. The delete folder is only a review "
@@ -924,7 +1069,7 @@ class PhotoSiftApp:
         ).pack(anchor="w", pady=(4, 0))
         ttk.Label(
             frame,
-            text="Album/Trip/photo.jpg  →  Album/Trip/safe/photo.jpg",
+            text="Album/Trip/photo.jpg  ->  Album/Trip/safe/photo.jpg",
             style="Status.TLabel",
         ).pack(anchor="w", padx=(24, 0))
         ttk.Radiobutton(
@@ -935,7 +1080,7 @@ class PhotoSiftApp:
         ).pack(anchor="w", pady=(6, 0))
         ttk.Label(
             frame,
-            text="Album/Trip/photo.jpg  →  safe/Album/Trip/photo.jpg",
+            text="Album/Trip/photo.jpg  ->  safe/Album/Trip/photo.jpg",
             style="Status.TLabel",
         ).pack(anchor="w", padx=(24, 0))
 
@@ -987,7 +1132,7 @@ class PhotoSiftApp:
                 self._segregation_finished,
             )
 
-        ttk.Button(buttons, text="Segregate", command=begin).pack(side="right", padx=8)
+        ttk.Button(buttons, text="Create folders", command=begin).pack(side="right", padx=8)
 
     def _segregation_finished(self, result: SegregationResult) -> None:
         action = "Copied" if result.mode == "copy" else "Moved"
@@ -1106,7 +1251,7 @@ class PhotoSiftApp:
         plan, operation_id = result
         window = tk.Toplevel(self.root)
         style_toplevel(window)
-        window.title(f"Deletion plan — dry run #{operation_id}")
+        window.title(f"Deletion plan - dry run #{operation_id}")
         window.geometry("960x540")
         window.transient(self.root)
 
@@ -1132,7 +1277,7 @@ class PhotoSiftApp:
         ttk.Button(footer, text="Close", command=window.destroy).pack(side="right")
         trash_button = ttk.Button(
             footer,
-            text="Move to Recycle Bin…",
+            text="Move to Recycle Bin...",
             command=lambda: self._refresh_plan_for_trash(plan, window),
         )
         trash_button.pack(side="right", padx=8)
@@ -1305,6 +1450,7 @@ class PhotoSiftApp:
             self.enroll_button,
             self.cleanup_button,
             self.protect_button,
+            self.merge_button,
             self.ignore_button,
             self.keep_button,
             self.review_button,
