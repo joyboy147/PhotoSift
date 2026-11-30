@@ -1,0 +1,2 @@
+# Preserve reviewed upstream licence files byte-for-byte on every platform.
+licenses/* -text
