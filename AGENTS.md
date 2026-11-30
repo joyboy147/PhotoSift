@@ -2,7 +2,7 @@
 
 ## Project purpose
 
-This repository contains a privacy-first Windows/Linux desktop application that
+This repository contains PhotoSift, a privacy-first Windows/Linux desktop application that
 helps users review large image folders. Users enrol protected people from a
 reference folder, analyse a separate cleanup folder, review recommendations,
 and may explicitly move selected files to the operating-system recycle bin.
@@ -45,10 +45,10 @@ Git. Read `models/README.md` before changing model sources or versions.
 Use the project environment when it exists:
 
 ```bash
-UV_CACHE_DIR=/tmp/smart-cleanup-uv uv sync --locked
+UV_CACHE_DIR=/tmp/photosift-uv uv sync --locked
 .venv/bin/python -m unittest discover -s tests -v
-.venv/bin/smart-cleanup doctor
-.venv/bin/smart-cleanup-gui
+.venv/bin/photosift doctor
+.venv/bin/photosift-gui
 ```
 
 If `.venv` is absent, create it with `uv sync --locked`. Do not commit `.venv`.

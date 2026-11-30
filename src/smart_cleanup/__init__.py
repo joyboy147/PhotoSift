@@ -1,4 +1,4 @@
-"""Core package for the Smart Image Cleanup Assistant."""
+"""Core package for PhotoSift."""
 
 __version__ = "0.1.0"
 

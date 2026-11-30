@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "smart-image-cleanup"
+name = "photosift"
 version = "0.1.0"
-description = "Privacy-first desktop image cleanup assistant"
+description = "Privacy-first desktop photo review and cleanup assistant"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -16,6 +16,9 @@ dependencies = [
 ]
 
 [project.scripts]
+photosift = "smart_cleanup.cli:main"
+photosift-gui = "smart_cleanup.gui:main"
+# Compatibility aliases retained for existing installations.
 smart-cleanup = "smart_cleanup.cli:main"
 smart-cleanup-gui = "smart_cleanup.gui:main"
 

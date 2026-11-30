@@ -1,4 +1,4 @@
-# Smart Image Cleanup Assistant
+# PhotoSift
 
 ## 1. Problem statement
 

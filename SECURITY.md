@@ -2,7 +2,7 @@
 
 ## Data handling
 
-Smart Image Cleanup is designed for local processing. Images, face embeddings,
+PhotoSift is designed for local processing. Images, face embeddings,
 text-layout results, metadata, decisions, and audit records remain on the user's
 computer. The application does not require an API key or cloud service.
 

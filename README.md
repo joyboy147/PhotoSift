@@ -119,14 +119,14 @@ Linux:
 ls -lh models/face_detection_yunet_2023mar.onnx \
   models/face_recognition_sface_2021dec.onnx \
   models/text_detection_en_ppocrv3_2023may.onnx
-.venv/bin/smart-cleanup doctor
+.venv/bin/photosift doctor
 ```
 
 Windows PowerShell:
 
 ```powershell
 Get-Item "models/face_detection_yunet_2023mar.onnx", "models/face_recognition_sface_2021dec.onnx", "models/text_detection_en_ppocrv3_2023may.onnx"
-.venv\Scripts\smart-cleanup.exe doctor
+.venv\Scripts\photosift.exe doctor
 ```
 
 The file-listing command must show all three models. `doctor` then confirms the
@@ -137,13 +137,13 @@ Python/OpenCV runtime and the CPU-first configuration.
 Linux:
 
 ```bash
-.venv/bin/smart-cleanup-gui
+.venv/bin/photosift-gui
 ```
 
 Windows PowerShell:
 
 ```powershell
-.venv\Scripts\smart-cleanup-gui.exe
+.venv\Scripts\photosift-gui.exe
 ```
 
 Run these commands from the PhotoSift repository folder. If a model-not-found
@@ -152,31 +152,31 @@ message appears, return to step 3 and check the model path and filename.
 ## Use the CLI
 
 The examples below use Linux paths. On Windows, replace
-`.venv/bin/smart-cleanup` with `.venv\Scripts\smart-cleanup.exe` and quote paths
+`.venv/bin/photosift` with `.venv\Scripts\photosift.exe` and quote paths
 that contain spaces.
 
 ```bash
-.venv/bin/smart-cleanup scan /path/to/cleanup/folder
+.venv/bin/photosift scan /path/to/cleanup/folder
 ```
 
 Use a custom database or JSON output:
 
 ```bash
-.venv/bin/smart-cleanup scan /path/to/folder \
+.venv/bin/photosift scan /path/to/folder \
   --database /path/to/results.sqlite3 --json
 ```
 
 Inspect the runtime configuration:
 
 ```bash
-.venv/bin/smart-cleanup doctor
+.venv/bin/photosift doctor
 ```
 
 Enrol an optional reference folder and create anonymous face clusters:
 
 ```bash
-.venv/bin/smart-cleanup enroll /path/to/reference/folder \
-  --database smart_cleanup.sqlite3
+.venv/bin/photosift enroll /path/to/reference/folder \
+  --database photosift.sqlite3
 ```
 
 Run the same command again to reuse cached face results for unchanged image
@@ -187,32 +187,32 @@ adjusted with `--similarity-threshold` during evaluation.
 List clusters from the latest enrolment:
 
 ```bash
-.venv/bin/smart-cleanup clusters list --database smart_cleanup.sqlite3
+.venv/bin/photosift clusters list --database photosift.sqlite3
 ```
 
 Protect one cluster, or merge several clusters representing the same person by
 protecting them together:
 
 ```bash
-.venv/bin/smart-cleanup clusters protect person-001 \
-  --label "Family member" --database smart_cleanup.sqlite3
+.venv/bin/photosift clusters protect person-001 \
+  --label "Family member" --database photosift.sqlite3
 
-.venv/bin/smart-cleanup clusters protect person-002 person-006 \
-  --label "Same person at different ages" --database smart_cleanup.sqlite3
+.venv/bin/photosift clusters protect person-002 person-006 \
+  --label "Same person at different ages" --database photosift.sqlite3
 ```
 
 Ignore a cluster that does not represent someone to protect:
 
 ```bash
-.venv/bin/smart-cleanup clusters ignore person-004 \
-  --database smart_cleanup.sqlite3
+.venv/bin/photosift clusters ignore person-004 \
+  --database photosift.sqlite3
 ```
 
 Analyse a cleanup folder against the confirmed protected people:
 
 ```bash
-.venv/bin/smart-cleanup cleanup /path/to/cleanup/folder \
-  --database smart_cleanup.sqlite3
+.venv/bin/photosift cleanup /path/to/cleanup/folder \
+  --database photosift.sqlite3
 ```
 
 This command only writes recommendations to SQLite. It does not move or delete
@@ -238,8 +238,8 @@ deletion suggestions map to `delete`.
 Preview a deletion safety audit from the command line:
 
 ```bash
-.venv/bin/smart-cleanup deletion-plan /path/to/cleanup/folder \
-  --database smart_cleanup.sqlite3
+.venv/bin/photosift deletion-plan /path/to/cleanup/folder \
+  --database photosift.sqlite3
 ```
 
 The GUI's **Preview deletion plan** action shows the same audit. It verifies

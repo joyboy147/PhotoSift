@@ -17,6 +17,9 @@ from smart_cleanup.content import OpenCvTextGraphicEngine
 from smart_cleanup.paths import DEFAULT_TEXT_MODEL
 
 
+DEFAULT_DATABASE = Path("photosift.sqlite3")
+
+
 def _format_bytes(value: int) -> str:
     amount = float(value)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
@@ -51,7 +54,7 @@ def _as_dict(summary: AnalysisSummary) -> dict[str, Any]:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="smart-cleanup")
+    parser = argparse.ArgumentParser(prog="photosift")
     commands = parser.add_subparsers(dest="command", required=True)
 
     scan = commands.add_parser("scan", help="scan a folder without modifying it")
@@ -62,8 +65,8 @@ def _build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "--database",
         type=Path,
-        default=Path("smart_cleanup.sqlite3"),
-        help="SQLite result path (default: ./smart_cleanup.sqlite3)",
+        default=DEFAULT_DATABASE,
+        help="SQLite result path (default: ./photosift.sqlite3)",
     )
     scan.add_argument("--json", action="store_true", help="emit JSON")
     enroll = commands.add_parser(
@@ -71,7 +74,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     enroll.add_argument("folder", type=Path)
     enroll.add_argument(
-        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+        "--database", type=Path, default=DEFAULT_DATABASE
     )
     enroll.add_argument(
         "--detector-model",
@@ -97,7 +100,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     clusters.add_argument("cluster_ids", nargs="*")
     clusters.add_argument(
-        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+        "--database", type=Path, default=DEFAULT_DATABASE
     )
     clusters.add_argument("--run-id", type=int)
     clusters.add_argument(
@@ -109,7 +112,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     cleanup.add_argument("folder", type=Path)
     cleanup.add_argument(
-        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+        "--database", type=Path, default=DEFAULT_DATABASE
     )
     cleanup.add_argument(
         "--detector-model",
@@ -131,7 +134,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     deletion_plan.add_argument("folder", type=Path)
     deletion_plan.add_argument(
-        "--database", type=Path, default=Path("smart_cleanup.sqlite3")
+        "--database", type=Path, default=DEFAULT_DATABASE
     )
     deletion_plan.add_argument("--json", action="store_true", help="emit JSON")
     commands.add_parser("doctor", help="show the CPU-first runtime configuration")

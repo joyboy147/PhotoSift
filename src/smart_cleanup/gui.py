@@ -57,14 +57,14 @@ def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
     )
 
 
-class SmartCleanupApp:
+class PhotoSiftApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        self.root.title("Smart Image Cleanup Assistant")
+        self.root.title("PhotoSift")
         self.root.geometry("1120x720")
         self.root.minsize(900, 600)
 
-        self.database_var = tk.StringVar(value=str(Path("smart_cleanup.sqlite3").resolve()))
+        self.database_var = tk.StringVar(value=str(Path("photosift.sqlite3").resolve()))
         self.reference_var = tk.StringVar()
         self.cleanup_var = tk.StringVar()
         self.person_label_var = tk.StringVar()
@@ -1019,7 +1019,7 @@ class SmartCleanupApp:
 
 def main() -> int:
     root = tk.Tk()
-    SmartCleanupApp(root)
+    PhotoSiftApp(root)
     root.mainloop()
     return 0
 
