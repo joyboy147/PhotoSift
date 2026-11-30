@@ -3,8 +3,8 @@
 - `photosift-mark.svg` is the primary monochrome mark for 24 px and larger.
 - `photosift-mark-small.svg` removes the sun and simplifies the landscape for
   16 px use.
-- `photosift-icon.png` is the transparent, tightly cropped raster icon used by
-  the Tkinter window, header, and README.
+- `photosift-icon.png` is the black-on-white raster icon used by the Tkinter
+  window, header, and README.
 - `photosift-icon.ico` contains Windows icon sizes from 16 through 256 pixels
   for packaged executables.
 

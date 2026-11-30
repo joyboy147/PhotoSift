@@ -21,8 +21,8 @@ def main() -> int:
     windows_icon = ROOT / "assets" / "photosift-icon.ico"
     try:
         with Image.open(icon) as image:
-            if image.mode != "RGBA" or image.getextrema()[3][0] != 0:
-                errors.append("packaged PNG icon must contain a transparent background")
+            if image.mode not in {"RGB", "RGBA"}:
+                errors.append("packaged PNG icon must be an RGB or RGBA image")
             if image.size != (512, 512):
                 errors.append("packaged PNG icon must be 512x512")
     except OSError as error:
@@ -39,7 +39,7 @@ def main() -> int:
         for error in errors:
             print(f"- {error}", file=sys.stderr)
         return 1
-    print("Release assets are present and the packaged logo is transparent.")
+    print("Release assets, models, and matching packaged logos are present.")
     return 0
 
 

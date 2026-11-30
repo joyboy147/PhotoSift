@@ -68,6 +68,14 @@ sudo apt install python3-tk
 Model binaries are intentionally excluded from GitHub. Download these three
 files from the official OpenCV Model Zoo:
 
+```bash
+uv run python scripts/download_models.py
+```
+
+This cross-platform helper downloads the official files and refuses to install
+them unless their SHA-256 checksums match the values documented below. Manual
+download links remain available if preferred.
+
 | File | Purpose | Official download |
 | --- | --- | --- |
 | `face_detection_yunet_2023mar.onnx` | Detect faces | [Download YuNet](https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx) |
@@ -298,7 +306,7 @@ uv run --with pyinstaller pyinstaller PhotoSift.spec --clean --noconfirm
 
 On Windows, run the same checker with `.venv\Scripts\python` before the
 PyInstaller command. The executable is written under `dist/PhotoSift`. The
-release specification bundles the transparent application logo, the multi-size
+release specification bundles the application logo, the multi-size
 Windows icon, and the locally installed models. The packaged application uses
 the PhotoSift logo in its header and window; Windows builds also use it for the
 executable and taskbar identity.
@@ -309,6 +317,13 @@ steps and both themes, and run the test and public-safety commands below. Model
 files remain excluded from Git history even when a local release build bundles
 them. Review the model licences and redistribution terms before distributing
 those binaries.
+
+The repository also contains `.github/workflows/release.yml`. Pushing a version
+tag such as `v0.1.0` builds PhotoSift independently on GitHub's Windows and
+Linux runners, downloads and checksum-verifies the models, runs the tests and
+release checks, and attaches `.zip` and `.tar.gz` executables to the matching
+GitHub release. A workflow can also be started manually to test both builds
+without publishing a release.
 
 ## Run tests
 
