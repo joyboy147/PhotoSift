@@ -1,5 +1,9 @@
 # PhotoSift
 
+<p align="center">
+  <img src="assets/photosift-icon.png" alt="PhotoSift logo" width="128">
+</p>
+
 A privacy-first Windows/Linux desktop application that locally detects protected
 faces, exact duplicates, memes, and quotation images. PhotoSift helps users
 review large image folders, override every recommendation, segregate files into

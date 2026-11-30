@@ -15,6 +15,7 @@ from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
 from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.paths import (
+    DEFAULT_APP_ICON,
     DEFAULT_DETECTOR_MODEL,
     DEFAULT_RECOGNIZER_MODEL,
     DEFAULT_TEXT_MODEL,
@@ -64,6 +65,11 @@ class PhotoSiftApp:
         self.root.geometry("1120x720")
         self.root.minsize(900, 600)
 
+        self._app_icon = self._load_brand_image(128)
+        self._brand_logo = self._load_brand_image(56)
+        if self._app_icon is not None:
+            self.root.iconphoto(True, self._app_icon)
+
         self.database_var = tk.StringVar(value=str(Path("photosift.sqlite3").resolve()))
         self.reference_var = tk.StringVar()
         self.cleanup_var = tk.StringVar()
@@ -87,6 +93,20 @@ class PhotoSiftApp:
     def _build_ui(self) -> None:
         outer = ttk.Frame(self.root, padding=12)
         outer.pack(fill="both", expand=True)
+
+        brand = ttk.Frame(outer)
+        brand.pack(fill="x", pady=(0, 10))
+        if self._brand_logo is not None:
+            ttk.Label(brand, image=self._brand_logo).pack(side="left", padx=(0, 10))
+        brand_text = ttk.Frame(brand)
+        brand_text.pack(side="left", anchor="center")
+        ttk.Label(
+            brand_text, text="PhotoSift", font=("TkDefaultFont", 18, "bold")
+        ).pack(anchor="w")
+        ttk.Label(
+            brand_text,
+            text="Private, local photo review and cleanup",
+        ).pack(anchor="w")
 
         configuration = ttk.LabelFrame(outer, text="Local project data", padding=8)
         configuration.pack(fill="x")
@@ -143,6 +163,17 @@ class PhotoSiftApp:
             foreground="#8a3d00",
         )
         footer.pack(anchor="w", pady=(8, 0))
+
+    @staticmethod
+    def _load_brand_image(size: int) -> ImageTk.PhotoImage | None:
+        try:
+            with Image.open(DEFAULT_APP_ICON) as source:
+                image = source.convert("RGBA")
+                image.thumbnail((size, size), Image.Resampling.LANCZOS)
+                copy = image.copy()
+            return ImageTk.PhotoImage(copy)
+        except (OSError, ValueError):
+            return None
 
     def _build_people_tab(self, tab: ttk.Frame) -> None:
         controls = ttk.Frame(tab)
