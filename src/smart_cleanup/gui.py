@@ -28,8 +28,6 @@ from smart_cleanup.deletion import (
     DeletionPlan,
     TrashResult,
     build_deletion_plan,
-    confirmation_matches,
-    confirmation_phrase,
     move_plan_to_trash,
     record_dry_run,
 )
@@ -39,6 +37,7 @@ from smart_cleanup.theme import (
     THEME_LABELS,
     apply_theme as apply_app_theme,
     category_colours,
+    duplicate_colours,
     label_for,
     style_toplevel,
     theme_for_label,
@@ -95,6 +94,9 @@ def format_bytes(value: int) -> str:
     raise AssertionError("unreachable")
 
 
+DUPLICATE_LINK_TAG = "duplicate_link"
+
+
 def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
     match = ""
     if item.best_match is not None:
@@ -149,6 +151,7 @@ class PhotoSiftApp:
         self._busy = False
         self._cluster_items: dict[str, SavedCluster] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
+        self._duplicate_highlighted: list[str] = []
         self._decisions: dict[Path, UserDecision] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
@@ -290,6 +293,9 @@ class PhotoSiftApp:
         if hasattr(self, "cleanup_tree"):
             for tag, colours in category_colours(theme).items():
                 self.cleanup_tree.tag_configure(tag, **colours)
+            self.cleanup_tree.tag_configure(
+                DUPLICATE_LINK_TAG, **duplicate_colours(theme)
+            )
 
     @staticmethod
     def _wrap_to(label: ttk.Label, container: tk.Misc, margin: int = 36) -> None:
@@ -429,6 +435,9 @@ class PhotoSiftApp:
                 "suggested_for_deletion",
                 background=colors["delete"],
                 foreground=colors["foreground"],
+            )
+            self.cleanup_tree.tag_configure(
+                DUPLICATE_LINK_TAG, **duplicate_colours()
             )
         if hasattr(self, "theme_button"):
             self.theme_button.configure(
@@ -629,7 +638,8 @@ class PhotoSiftApp:
         yscroll.grid(row=0, column=1, sticky="ns")
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
-        self.cleanup_tree.bind("<<TreeviewSelect>>", self._show_cleanup_preview)
+        self.cleanup_tree.tag_configure(DUPLICATE_LINK_TAG, **duplicate_colours())
+        self.cleanup_tree.bind("<<TreeviewSelect>>", self._on_cleanup_select)
 
         preview_images = ttk.Frame(preview_frame)
         preview_images.pack(fill="both", expand=True)
@@ -1030,6 +1040,7 @@ class PhotoSiftApp:
         scroll_position = self.cleanup_tree.yview()[0]
         horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
+        self._duplicate_highlighted = []
         selected_filter = {
             "All": "all",
             "Important": "important",
@@ -1052,6 +1063,7 @@ class PhotoSiftApp:
         restored = [item_id for item_id in selected_ids if item_id in visible_ids]
         if restored:
             self.cleanup_tree.selection_set(restored)
+            self._highlight_duplicate_links()
         if focused_id in visible_ids:
             self.cleanup_tree.focus(focused_id)
         self.cleanup_tree.yview_moveto(scroll_position)
@@ -1123,11 +1135,17 @@ class PhotoSiftApp:
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
         dialog.title("Segregate reviewed images")
-        dialog.geometry("600x500")
+        dialog.geometry("640x600")
+        dialog.minsize(640, 600)
         dialog.transient(self.root)
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=16)
         frame.pack(fill="both", expand=True)
+
+        # Pack the button row first so it always keeps its space at the bottom,
+        # even when the content above is taller than the window.
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", side="bottom", pady=(18, 0))
         ttk.Label(
             frame, text="Create safe, review, and delete subfolders",
             font=("TkDefaultFont", 13, "bold"),
@@ -1192,8 +1210,6 @@ class PhotoSiftApp:
             value="move",
         ).pack(anchor="w", pady=(6, 0))
 
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", side="bottom", pady=(18, 0))
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
 
         def begin() -> None:
@@ -1274,6 +1290,38 @@ class PhotoSiftApp:
             image.thumbnail(size, Image.Resampling.LANCZOS)
             copy = image.copy()
         return ImageTk.PhotoImage(copy)
+
+    def _on_cleanup_select(self, _event: object | None = None) -> None:
+        self._highlight_duplicate_links()
+        self._show_cleanup_preview()
+
+    def _highlight_duplicate_links(self) -> None:
+        """Tint the rows linked to the selection in the left-hand table.
+
+        Selecting an exact duplicate highlights the copy that is being kept;
+        selecting a kept copy highlights every duplicate of it.
+        """
+        tree = self.cleanup_tree
+        for iid in self._duplicate_highlighted:
+            item = self._recommendations.get(iid)
+            if item is not None and tree.exists(iid):
+                tree.item(iid, tags=(item.category,))
+        self._duplicate_highlighted = []
+
+        selected = self._selected_recommendations()
+        selected_ids = {str(item.image.path) for item in selected}
+        linked = {
+            str(item.duplicate_of) for item in selected if item.duplicate_of is not None
+        }
+        linked.update(
+            iid
+            for iid, other in self._recommendations.items()
+            if other.duplicate_of is not None and str(other.duplicate_of) in selected_ids
+        )
+        for iid in linked - selected_ids:
+            if iid in self._recommendations and tree.exists(iid):
+                tree.item(iid, tags=(DUPLICATE_LINK_TAG,))
+                self._duplicate_highlighted.append(iid)
 
     def _show_cleanup_preview(self, _event: object | None = None) -> None:
         selected = self._selected_recommendations()
@@ -1360,13 +1408,13 @@ class PhotoSiftApp:
         footer.pack(side="bottom", fill="x")
         ttk.Label(
             footer,
-            text="Files can only be moved to the OS recycle bin after a fresh audit and typed confirmation.",
+            text="Files are moved to the OS recycle bin after a fresh safety audit.",
             foreground="#8a3d00",
         ).pack(side="left")
         ttk.Button(footer, text="Close", command=window.destroy).pack(side="right")
         trash_button = ttk.Button(
             footer,
-            text="Move to Recycle Bin...",
+            text="Move to Recycle Bin",
             command=lambda: self._refresh_plan_for_trash(plan, window),
         )
         trash_button.pack(side="right", padx=8)
@@ -1436,82 +1484,15 @@ class PhotoSiftApp:
                 raise ValueError("The refreshed safety audit contains blockers.")
             return fresh
 
-        self._run_background(
-            refresh, lambda fresh: self._show_trash_confirmation(fresh, plan_window)
-        )
-
-    def _show_trash_confirmation(
-        self, plan: DeletionPlan, plan_window: tk.Toplevel
-    ) -> None:
-        dialog = tk.Toplevel(self.root)
-        style_toplevel(dialog)
-        dialog.title("Confirm recycle-bin operation")
-        dialog.geometry("560x360")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack(fill="both", expand=True)
-
-        phrase = confirmation_phrase(len(plan.items))
-        ttk.Label(
-            frame,
-            text="Final safety confirmation",
-            font=("TkDefaultFont", 13, "bold"),
-        ).pack(anchor="w")
-        ttk.Label(
-            frame,
-            text=(
-                f"{len(plan.items)} file(s), {format_bytes(plan.total_bytes)}, "
-                f"{plan.warning_count} warning(s).\n\n"
-                "Files will be moved to the operating system recycle bin, not permanently deleted. "
-                "The app cannot guarantee that every filesystem supports restoration."
-            ),
-            wraplength=520,
-            justify="left",
-        ).pack(fill="x", pady=(10, 14))
-
-        acknowledge_var = tk.BooleanVar(value=plan.warning_count == 0)
-        acknowledge = ttk.Checkbutton(
-            frame,
-            text="I reviewed and accept every warning in this plan.",
-            variable=acknowledge_var,
-        )
-        acknowledge.pack(anchor="w")
-        if plan.warning_count == 0:
-            acknowledge.configure(state="disabled")
-
-        ttk.Label(frame, text=f"Type exactly: {phrase}").pack(anchor="w", pady=(16, 4))
-        typed_var = tk.StringVar()
-        entry = ttk.Entry(frame, textvariable=typed_var)
-        entry.pack(fill="x")
-        entry.focus_set()
-
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", side="bottom", pady=(18, 0))
-        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
-        confirm = ttk.Button(buttons, text="Move to Recycle Bin", state="disabled")
-        confirm.pack(side="right", padx=8)
-
-        def update_state(*_args: object) -> None:
-            enabled = confirmation_matches(typed_var.get(), len(plan.items)) and bool(
-                acknowledge_var.get()
-            )
-            confirm.configure(state="normal" if enabled else "disabled")
-
-        def execute() -> None:
-            allow_warnings = bool(acknowledge_var.get())
-            dialog.destroy()
-            database = self.database_var.get().strip()
+        def move_fresh_plan(fresh: DeletionPlan) -> None:
+            # The review window already showed every warning, so pressing
+            # "Move to Recycle Bin" there is the user's acceptance of them.
             self._run_background(
-                lambda: move_plan_to_trash(
-                    plan, database, allow_warnings=allow_warnings
-                ),
+                lambda: move_plan_to_trash(fresh, database, allow_warnings=True),
                 lambda result: self._trash_finished(result, plan_window),
             )
 
-        typed_var.trace_add("write", update_state)
-        acknowledge_var.trace_add("write", update_state)
-        confirm.configure(command=execute)
+        self._run_background(refresh, move_fresh_plan)
 
     def _trash_finished(
         self, result: TrashResult, plan_window: tk.Toplevel

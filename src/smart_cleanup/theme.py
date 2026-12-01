@@ -80,6 +80,12 @@ _ROW_TINTS = {
         "bad": {"background": "#432225", "foreground": "#f7c6c9"},
     },
 }
+# Highlight for the row linked to the selected duplicate (or to its retained copy).
+_DUPLICATE_TINTS = {
+    SYSTEM: {"background": "#cfe3ff", "foreground": "#000000"},
+    LIGHT: {"background": "#cfe3ff", "foreground": "#000000"},
+    DARK: {"background": "#1f3a63", "foreground": "#d6e6ff"},
+}
 _CATEGORY_TO_TINT = {
     "important": "good",
     "review": "caution",
@@ -102,6 +108,10 @@ def current_theme() -> str:
 def category_colours(theme: str | None = None) -> dict[str, dict[str, str]]:
     tints = _ROW_TINTS[theme or _state["current"]]
     return {tag: tints[tint] for tag, tint in _CATEGORY_TO_TINT.items()}
+
+
+def duplicate_colours(theme: str | None = None) -> dict[str, str]:
+    return dict(_DUPLICATE_TINTS[theme or _state["current"]])
 
 
 def audit_colours(theme: str | None = None) -> dict[str, dict[str, str]]:
