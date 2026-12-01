@@ -1121,11 +1121,17 @@ class PhotoSiftApp:
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
         dialog.title("Segregate reviewed images")
-        dialog.geometry("600x500")
+        dialog.geometry("640x600")
+        dialog.minsize(640, 600)
         dialog.transient(self.root)
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=16)
         frame.pack(fill="both", expand=True)
+
+        # Pack the button row first so it always keeps its space at the bottom,
+        # even when the content above is taller than the window.
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", side="bottom", pady=(18, 0))
         ttk.Label(
             frame, text="Create safe, review, and delete subfolders",
             font=("TkDefaultFont", 13, "bold"),
@@ -1190,8 +1196,6 @@ class PhotoSiftApp:
             value="move",
         ).pack(anchor="w", pady=(6, 0))
 
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", side="bottom", pady=(18, 0))
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
 
         def begin() -> None:
