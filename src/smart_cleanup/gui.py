@@ -37,6 +37,7 @@ from smart_cleanup.theme import (
     THEME_LABELS,
     apply_theme as apply_app_theme,
     category_colours,
+    duplicate_colours,
     label_for,
     style_toplevel,
     theme_for_label,
@@ -93,6 +94,9 @@ def format_bytes(value: int) -> str:
     raise AssertionError("unreachable")
 
 
+DUPLICATE_LINK_TAG = "duplicate_link"
+
+
 def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
     match = ""
     if item.best_match is not None:
@@ -147,6 +151,7 @@ class PhotoSiftApp:
         self._busy = False
         self._cluster_items: dict[str, SavedCluster] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
+        self._duplicate_highlighted: list[str] = []
         self._decisions: dict[Path, UserDecision] = {}
         self._preview_photo: ImageTk.PhotoImage | None = None
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
@@ -288,6 +293,9 @@ class PhotoSiftApp:
         if hasattr(self, "cleanup_tree"):
             for tag, colours in category_colours(theme).items():
                 self.cleanup_tree.tag_configure(tag, **colours)
+            self.cleanup_tree.tag_configure(
+                DUPLICATE_LINK_TAG, **duplicate_colours(theme)
+            )
 
     @staticmethod
     def _wrap_to(label: ttk.Label, container: tk.Misc, margin: int = 36) -> None:
@@ -427,6 +435,9 @@ class PhotoSiftApp:
                 "suggested_for_deletion",
                 background=colors["delete"],
                 foreground=colors["foreground"],
+            )
+            self.cleanup_tree.tag_configure(
+                DUPLICATE_LINK_TAG, **duplicate_colours()
             )
         if hasattr(self, "theme_button"):
             self.theme_button.configure(
@@ -627,7 +638,8 @@ class PhotoSiftApp:
         yscroll.grid(row=0, column=1, sticky="ns")
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
-        self.cleanup_tree.bind("<<TreeviewSelect>>", self._show_cleanup_preview)
+        self.cleanup_tree.tag_configure(DUPLICATE_LINK_TAG, **duplicate_colours())
+        self.cleanup_tree.bind("<<TreeviewSelect>>", self._on_cleanup_select)
 
         preview_images = ttk.Frame(preview_frame)
         preview_images.pack(fill="both", expand=True)
@@ -1028,6 +1040,7 @@ class PhotoSiftApp:
         scroll_position = self.cleanup_tree.yview()[0]
         horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
+        self._duplicate_highlighted = []
         selected_filter = {
             "All": "all",
             "Important": "important",
@@ -1050,6 +1063,7 @@ class PhotoSiftApp:
         restored = [item_id for item_id in selected_ids if item_id in visible_ids]
         if restored:
             self.cleanup_tree.selection_set(restored)
+            self._highlight_duplicate_links()
         if focused_id in visible_ids:
             self.cleanup_tree.focus(focused_id)
         self.cleanup_tree.yview_moveto(scroll_position)
@@ -1276,6 +1290,38 @@ class PhotoSiftApp:
             image.thumbnail(size, Image.Resampling.LANCZOS)
             copy = image.copy()
         return ImageTk.PhotoImage(copy)
+
+    def _on_cleanup_select(self, _event: object | None = None) -> None:
+        self._highlight_duplicate_links()
+        self._show_cleanup_preview()
+
+    def _highlight_duplicate_links(self) -> None:
+        """Tint the rows linked to the selection in the left-hand table.
+
+        Selecting an exact duplicate highlights the copy that is being kept;
+        selecting a kept copy highlights every duplicate of it.
+        """
+        tree = self.cleanup_tree
+        for iid in self._duplicate_highlighted:
+            item = self._recommendations.get(iid)
+            if item is not None and tree.exists(iid):
+                tree.item(iid, tags=(item.category,))
+        self._duplicate_highlighted = []
+
+        selected = self._selected_recommendations()
+        selected_ids = {str(item.image.path) for item in selected}
+        linked = {
+            str(item.duplicate_of) for item in selected if item.duplicate_of is not None
+        }
+        linked.update(
+            iid
+            for iid, other in self._recommendations.items()
+            if other.duplicate_of is not None and str(other.duplicate_of) in selected_ids
+        )
+        for iid in linked - selected_ids:
+            if iid in self._recommendations and tree.exists(iid):
+                tree.item(iid, tags=(DUPLICATE_LINK_TAG,))
+                self._duplicate_highlighted.append(iid)
 
     def _show_cleanup_preview(self, _event: object | None = None) -> None:
         selected = self._selected_recommendations()
