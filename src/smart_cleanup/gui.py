@@ -28,8 +28,6 @@ from smart_cleanup.deletion import (
     DeletionPlan,
     TrashResult,
     build_deletion_plan,
-    confirmation_matches,
-    confirmation_phrase,
     move_plan_to_trash,
     record_dry_run,
 )
@@ -1360,13 +1358,13 @@ class PhotoSiftApp:
         footer.pack(side="bottom", fill="x")
         ttk.Label(
             footer,
-            text="Files can only be moved to the OS recycle bin after a fresh audit and typed confirmation.",
+            text="Files are moved to the OS recycle bin after a fresh safety audit.",
             foreground="#8a3d00",
         ).pack(side="left")
         ttk.Button(footer, text="Close", command=window.destroy).pack(side="right")
         trash_button = ttk.Button(
             footer,
-            text="Move to Recycle Bin...",
+            text="Move to Recycle Bin",
             command=lambda: self._refresh_plan_for_trash(plan, window),
         )
         trash_button.pack(side="right", padx=8)
@@ -1436,82 +1434,15 @@ class PhotoSiftApp:
                 raise ValueError("The refreshed safety audit contains blockers.")
             return fresh
 
-        self._run_background(
-            refresh, lambda fresh: self._show_trash_confirmation(fresh, plan_window)
-        )
-
-    def _show_trash_confirmation(
-        self, plan: DeletionPlan, plan_window: tk.Toplevel
-    ) -> None:
-        dialog = tk.Toplevel(self.root)
-        style_toplevel(dialog)
-        dialog.title("Confirm recycle-bin operation")
-        dialog.geometry("560x360")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack(fill="both", expand=True)
-
-        phrase = confirmation_phrase(len(plan.items))
-        ttk.Label(
-            frame,
-            text="Final safety confirmation",
-            font=("TkDefaultFont", 13, "bold"),
-        ).pack(anchor="w")
-        ttk.Label(
-            frame,
-            text=(
-                f"{len(plan.items)} file(s), {format_bytes(plan.total_bytes)}, "
-                f"{plan.warning_count} warning(s).\n\n"
-                "Files will be moved to the operating system recycle bin, not permanently deleted. "
-                "The app cannot guarantee that every filesystem supports restoration."
-            ),
-            wraplength=520,
-            justify="left",
-        ).pack(fill="x", pady=(10, 14))
-
-        acknowledge_var = tk.BooleanVar(value=plan.warning_count == 0)
-        acknowledge = ttk.Checkbutton(
-            frame,
-            text="I reviewed and accept every warning in this plan.",
-            variable=acknowledge_var,
-        )
-        acknowledge.pack(anchor="w")
-        if plan.warning_count == 0:
-            acknowledge.configure(state="disabled")
-
-        ttk.Label(frame, text=f"Type exactly: {phrase}").pack(anchor="w", pady=(16, 4))
-        typed_var = tk.StringVar()
-        entry = ttk.Entry(frame, textvariable=typed_var)
-        entry.pack(fill="x")
-        entry.focus_set()
-
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", side="bottom", pady=(18, 0))
-        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
-        confirm = ttk.Button(buttons, text="Move to Recycle Bin", state="disabled")
-        confirm.pack(side="right", padx=8)
-
-        def update_state(*_args: object) -> None:
-            enabled = confirmation_matches(typed_var.get(), len(plan.items)) and bool(
-                acknowledge_var.get()
-            )
-            confirm.configure(state="normal" if enabled else "disabled")
-
-        def execute() -> None:
-            allow_warnings = bool(acknowledge_var.get())
-            dialog.destroy()
-            database = self.database_var.get().strip()
+        def move_fresh_plan(fresh: DeletionPlan) -> None:
+            # The review window already showed every warning, so pressing
+            # "Move to Recycle Bin" there is the user's acceptance of them.
             self._run_background(
-                lambda: move_plan_to_trash(
-                    plan, database, allow_warnings=allow_warnings
-                ),
+                lambda: move_plan_to_trash(fresh, database, allow_warnings=True),
                 lambda result: self._trash_finished(result, plan_window),
             )
 
-        typed_var.trace_add("write", update_state)
-        acknowledge_var.trace_add("write", update_state)
-        confirm.configure(command=execute)
+        self._run_background(refresh, move_fresh_plan)
 
     def _trash_finished(
         self, result: TrashResult, plan_window: tk.Toplevel
