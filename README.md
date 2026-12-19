@@ -1,337 +1,319 @@
-# PhotoSift
+<div align="center">
+  <img src="assets/photosift-icon.png" alt="PhotoSift logo" width="112">
 
-<p align="center">
-  <img src="assets/photosift-icon.png" alt="PhotoSift logo" width="128">
-</p>
+  # PhotoSift
 
-A privacy-first Windows/Linux desktop application that locally detects protected
-faces, exact duplicates, memes, and quotation images. PhotoSift helps users
-review large image folders, override every recommendation, segregate files into
-review buckets, and move explicitly confirmed files to the recycle bin.
+  **A private, local-first desktop assistant for reviewing and cleaning large photo folders.**
 
-The complete product and technical plan is in [PROJECT_PLAN.md](PROJECT_PLAN.md).
+  [![Build PhotoSift release](https://github.com/joyboy147/PhotoSift/actions/workflows/release.yml/badge.svg)](https://github.com/joyboy147/PhotoSift/actions/workflows/release.yml)
+  [![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+  [![License: MIT](https://img.shields.io/badge/License-MIT-black.svg)](LICENSE)
+  [![Windows and Linux](https://img.shields.io/badge/Desktop-Windows%20%7C%20Linux-5c6370)](#installation)
 
-## Current capabilities
+  [Download](https://github.com/joyboy147/PhotoSift/releases) · [Quick start](#quick-start) · [How it works](#how-it-works) · [Contribute](#contributing)
+</div>
 
-- Recursive scanning of JPEG, PNG, and WebP files
-- Image validation and metadata extraction
-- SHA-256 exact-duplicate detection
-- SQLite result persistence
-- Text or JSON scan summaries
-- CPU-first face-analysis configuration and hardware diagnostics
-- CPU-only quotation/meme text-layout analysis
-- Manual Important, Review, and Delete decisions that override recommendations
-- Copy or move segregation into `safe`, `review`, and `delete` subfolders
-- Audited, explicitly confirmed deletion through the operating-system recycle bin
-- Responsive desktop layout with dark and light themes
+---
 
-All analysis stays on the computer. PhotoSift does not require API keys, cloud
-accounts, telemetry, or remote inference services.
+PhotoSift helps you sort mixed image folders—family photos, screenshots,
+documents, memes, quotes, duplicates, and uncertain images—without uploading
+anything. It detects people you choose to protect, explains every
+recommendation, and leaves the final decision to you.
+
+> [!IMPORTANT]
+> PhotoSift is a review assistant, not an automatic deletion tool. Uncertain
+> images default to **Review**, and deletion requires explicit confirmation.
+
+## Why PhotoSift?
+
+- **Private by design** — photos, face embeddings, metadata, and decisions stay
+  on your computer. There are no accounts, API keys, telemetry, or cloud models.
+- **You stay in control** — every recommendation can be changed to Important,
+  Review, or Delete.
+- **Safety before cleanup totals** — exact duplicates retain at least one copy,
+  file hashes are rechecked, and deletion uses the operating-system recycle bin.
+- **Runs on ordinary computers** — CPU-only inference is supported; a dedicated
+  GPU is not required.
+- **Useful beyond WhatsApp** — select any folder containing JPEG, PNG, or WebP
+  images, including nested folders.
+
+## The workflow
+
+### 1. Choose people to protect
+
+Select a **Reference folder**, find the people in it, and confirm which detected
+people PhotoSift should protect. Merge groups only when they show the same
+person; ignoring a group never deletes its photos.
+
+![People protection interface](docs/screenshots/people.png)
+
+### 2. Review recommendations
+
+Analyze a cleanup folder, inspect the reason behind each recommendation, and
+override it when needed. Protected-person matches take priority over meme or
+quotation suggestions.
+
+![Photo review interface](docs/screenshots/review.png)
+
+### 3. Organize safely
+
+Copy or move reviewed files into `safe`, `review`, and `delete` folders—or run a
+fresh deletion safety audit before sending explicitly selected files to the
+recycle bin. Copy mode is recommended for the first run.
+
+![Photo organization interface](docs/screenshots/organize.png)
+
+> The screenshots use synthetic example rows and contain no user photos or
+> machine-specific paths.
+
+## Features
+
+| Area | What PhotoSift does |
+| --- | --- |
+| People | Detects faces with YuNet and compares protected people using SFace |
+| Content | Recognizes text-heavy meme and quotation layouts with local PP-OCR |
+| Duplicates | Finds byte-identical images using SHA-256 and retains one copy |
+| Review | Shows the recommendation, user decision, preview, and human-readable reason |
+| Organization | Copies or moves files into per-folder or root-level review buckets |
+| Deletion | Rebuilds an audit, rechecks hashes, and uses the OS recycle bin |
+| Persistence | Stores local derived data and decisions in SQLite, never image bytes |
+| Interface | Provides dark/light themes and essential keyboard shortcuts |
+| CLI | Supports scanning, enrollment, cleanup, diagnostics, and deletion-plan previews |
 
 ## Installation
 
-PhotoSift currently runs from source. Python 3.11 or newer and
-[`uv`](https://docs.astral.sh/uv/getting-started/installation/) are required.
+### Option A: Download a desktop build
 
-### 1. Download and extract PhotoSift
+Open [GitHub Releases](https://github.com/joyboy147/PhotoSift/releases), download
+the archive for your operating system, extract it, and run `PhotoSift` or
+`PhotoSift.exe`.
 
-Download the repository ZIP from GitHub and extract it completely. Open a
-terminal inside the extracted folder—the folder containing `pyproject.toml`.
-Do not run commands from inside the ZIP preview.
+Release archives contain the local models and their third-party licence notices.
+Because early builds may be unsigned, Windows or Linux may ask you to confirm
+that you trust the downloaded application.
 
-Alternatively, clone it with Git:
+### Option B: Run from source
+
+You need:
+
+- Python 3.11 or newer
+- [`uv`](https://docs.astral.sh/uv/getting-started/installation/)
+- `python3-tk` on Ubuntu/Debian if Tkinter is not already installed
 
 ```bash
 git clone https://github.com/joyboy147/PhotoSift.git
 cd PhotoSift
-```
-
-### 2. Install Python dependencies
-
-Linux and Windows PowerShell:
-
-```text
 uv sync --locked
+uv run python scripts/download_models.py
 ```
 
-This creates a private `.venv` for PhotoSift. Do not copy another user's
-`.venv`; it contains machine-specific paths.
+The model downloader obtains the official OpenCV Zoo files and refuses to
+install them unless their SHA-256 checksums match the reviewed values. Models
+are deliberately excluded from Git history. See [models/README.md](models/README.md)
+for filenames, sources, checksums, and manual installation instructions.
 
-On Ubuntu/Debian, install Tkinter if the GUI reports that `tkinter` is missing:
+On Ubuntu/Debian, install Tkinter if it is missing:
 
 ```bash
 sudo apt install python3-tk
 ```
 
-### 3. Download the local AI models
-
-Model binaries are intentionally excluded from GitHub. Download these three
-files from the official OpenCV Model Zoo:
+Verify the environment:
 
 ```bash
+uv run photosift doctor
+```
+
+## Quick start
+
+Launch the desktop interface:
+
+```bash
+uv run photosift-gui
+```
+
+Then follow the three tabs:
+
+1. **People:** choose a Reference folder, select **Find people**, and protect the
+   detected people you care about.
+2. **Review:** choose a cleanup folder, select **Analyze photos**, and verify or
+   override the recommendations.
+3. **Organize:** copy into review buckets first, or inspect a deletion plan when
+   you are ready.
+
+Useful shortcuts:
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+1`, `Ctrl+2`, `Ctrl+3` | Switch between People, Review, and Organize |
+| `Ctrl+O` | Choose the current step's folder |
+| `Ctrl+Enter` | Find people or analyze photos |
+| `Ctrl+A` | Select all visible rows |
+| `Alt+I`, `Alt+R`, `Alt+D` | Mark Important, Review, or Delete |
+| `Esc` | Close the active dialog |
+
+There is intentionally no keyboard shortcut that performs a file operation.
+
+## CLI examples
+
+The GUI is the recommended starting point, but every analysis workflow is also
+available from the command line:
+
+```bash
+# Inspect the local runtime and models
+uv run photosift doctor
+
+# Scan a folder without modifying it
+uv run photosift scan /path/to/photos
+
+# Enrol reference photos and inspect detected groups
+uv run photosift enroll /path/to/reference-folder
+uv run photosift clusters list
+
+# Protect one person, or merge groups representing the same person
+uv run photosift clusters protect person-001 --label "Family member"
+uv run photosift clusters protect person-002 person-006 --label "Same person"
+
+# Generate cleanup recommendations
+uv run photosift cleanup /path/to/photos
+
+# Preview the deletion safety audit; this does not delete anything
+uv run photosift deletion-plan /path/to/photos
+```
+
+Pass `--database /path/to/photosift.sqlite3` to use a custom local database and
+`--json` where supported for machine-readable output. Run
+`uv run photosift --help` for the complete command reference.
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Reference folder] --> B[Local face detection]
+    B --> C[User confirms protected people]
+    D[Cleanup folder] --> E[Safe recursive scan]
+    C --> F[Local classification]
+    E --> F
+    F --> G[Important / Review / Delete suggestions]
+    G --> H[User decisions]
+    H --> I[Copy or move to review buckets]
+    H --> J[Fresh deletion audit]
+    J --> K[OS recycle bin]
+```
+
+The application is intentionally split into small, testable layers:
+
+```text
+src/smart_cleanup/
+├── scanner.py        # recursive discovery, validation, and hashing
+├── faces.py          # YuNet detection and SFace embeddings
+├── content.py        # PP-OCR text-layout analysis
+├── enrollment.py     # reference-folder face clustering
+├── cleanup.py        # explainable cleanup recommendations
+├── decisions.py      # persistent user overrides
+├── segregation.py    # safe copy/move organization
+├── deletion.py       # audited recycle-bin safety layer
+├── database.py       # idempotent SQLite schema
+├── gui.py            # Tkinter desktop interface
+└── cli.py            # command-line workflows
+```
+
+For product rationale and planned improvements, read
+[PROJECT_PLAN.md](PROJECT_PLAN.md).
+
+## Safety model
+
+PhotoSift treats a false deletion as more serious than missed cleanup. Its core
+rules are:
+
+1. Scanning and inference never modify source images.
+2. Not recognizing a protected person is never enough reason to delete a photo.
+3. Uncertain classifications default to Review.
+4. At least one byte-identical copy remains when handling exact duplicates.
+5. A deletion plan is rebuilt immediately before execution.
+6. Each selected file is hashed again immediately before it is moved.
+7. Protected-person warnings require explicit acknowledgement.
+8. Deletion uses the OS trash/recycle bin, never permanent unlinking.
+
+Please report security or privacy concerns using the instructions in
+[SECURITY.md](SECURITY.md), not a public issue.
+
+## Contributing
+
+Contributions are welcome—especially focused fixes with tests and clear before/
+after behavior. You do not need ML expertise to help with PhotoSift.
+
+Good places to contribute include:
+
+- accessibility, keyboard navigation, and responsive Tkinter layouts;
+- Windows and Linux packaging or installation improvements;
+- synthetic regression fixtures for difficult image classifications;
+- performance and cache behavior on large or nested folders;
+- clearer explanations, documentation, and translations;
+- safety-preserving tests for copy, move, and recycle-bin workflows.
+
+### Development setup
+
+```bash
+git clone https://github.com/joyboy147/PhotoSift.git
+cd PhotoSift
+uv sync --locked
 uv run python scripts/download_models.py
+uv run python -m unittest discover -s tests -v
 ```
 
-This cross-platform helper downloads the official files and refuses to install
-them unless their SHA-256 checksums match the values documented below. Manual
-download links remain available if preferred.
-
-| File | Purpose | Official download |
-| --- | --- | --- |
-| `face_detection_yunet_2023mar.onnx` | Detect faces | [Download YuNet](https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx) |
-| `face_recognition_sface_2021dec.onnx` | Compare protected faces | [Download SFace](https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx) |
-| `text_detection_en_ppocrv3_2023may.onnx` | Detect quote/meme text layouts | [Download PP-OCR](https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx) |
-
-Place them directly inside the existing `models` folder. The final layout must
-be exactly:
-
-```text
-PhotoSift/
-├── models/
-│   ├── face_detection_yunet_2023mar.onnx
-│   ├── face_recognition_sface_2021dec.onnx
-│   └── text_detection_en_ppocrv3_2023may.onnx
-├── pyproject.toml
-└── README.md
-```
-
-Avoid accidental paths such as `PhotoSift/models/models/...`, and remove any
-browser-added suffix such as ` (1)` from the filenames.
-
-Linux users can download all three from the repository root with:
+Before opening a pull request:
 
 ```bash
-mkdir -p models
-curl -L "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -o models/face_detection_yunet_2023mar.onnx
-curl -L "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -o models/face_recognition_sface_2021dec.onnx
-curl -L "https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx" -o models/text_detection_en_ppocrv3_2023may.onnx
+uv run python -m unittest discover -s tests -v
+scripts/check_public_safety.sh
+git diff --check
 ```
 
-Windows PowerShell users can run:
+Please follow [AGENTS.md](AGENTS.md), preserve the documented safety invariants,
+and never commit real user photos, face embeddings, SQLite databases, model
+binaries, credentials, logs, or machine-specific paths. Tests must use synthetic
+fixtures and must never invoke the real recycle bin.
 
-```powershell
-New-Item -ItemType Directory -Force models | Out-Null
-Invoke-WebRequest "https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx" -OutFile "models/face_detection_yunet_2023mar.onnx"
-Invoke-WebRequest "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx" -OutFile "models/face_recognition_sface_2021dec.onnx"
-Invoke-WebRequest "https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx" -OutFile "models/text_detection_en_ppocrv3_2023may.onnx"
-```
+For a first contribution:
 
-Expected SHA-256 checksums:
+1. Browse the [open issues](https://github.com/joyboy147/PhotoSift/issues).
+2. Comment on the issue you want to work on so effort is not duplicated.
+3. Create a focused branch and include regression tests where applicable.
+4. Open a pull request explaining the user-visible change and safety impact.
 
-```text
-8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4  face_detection_yunet_2023mar.onnx
-0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79  face_recognition_sface_2021dec.onnx
-03f550c6b406fda8bf54bd8327815f6c7e2edd98cea02348c93d879254366587  text_detection_en_ppocrv3_2023may.onnx
-```
+## Building a release
 
-### 4. Verify the installation
-
-Linux:
+PyInstaller builds are operating-system specific. With the local models
+installed, run:
 
 ```bash
-ls -lh models/face_detection_yunet_2023mar.onnx \
-  models/face_recognition_sface_2021dec.onnx \
-  models/text_detection_en_ppocrv3_2023may.onnx
-.venv/bin/photosift doctor
-```
-
-Windows PowerShell:
-
-```powershell
-Get-Item "models/face_detection_yunet_2023mar.onnx", "models/face_recognition_sface_2021dec.onnx", "models/text_detection_en_ppocrv3_2023may.onnx"
-.venv\Scripts\photosift.exe doctor
-```
-
-The file-listing command must show all three models. `doctor` then confirms the
-Python/OpenCV runtime and the CPU-first configuration.
-
-## Run the GUI
-
-Linux:
-
-```bash
-.venv/bin/photosift-gui
-```
-
-Windows PowerShell:
-
-```powershell
-.venv\Scripts\photosift-gui.exe
-```
-
-Run these commands from the PhotoSift repository folder. If a model-not-found
-message appears, return to step 3 and check the model path and filename.
-
-## Use the CLI
-
-The examples below use Linux paths. On Windows, replace
-`.venv/bin/photosift` with `.venv\Scripts\photosift.exe` and quote paths
-that contain spaces.
-
-```bash
-.venv/bin/photosift scan /path/to/cleanup/folder
-```
-
-Use a custom database or JSON output:
-
-```bash
-.venv/bin/photosift scan /path/to/folder \
-  --database /path/to/results.sqlite3 --json
-```
-
-Inspect the runtime configuration:
-
-```bash
-.venv/bin/photosift doctor
-```
-
-Enrol an optional reference folder and create anonymous face clusters:
-
-```bash
-.venv/bin/photosift enroll /path/to/reference/folder \
-  --database photosift.sqlite3
-```
-
-Run the same command again to reuse cached face results for unchanged image
-content. Add `--json` to inspect cluster members and representative image paths.
-The default similarity threshold is intentionally conservative and can be
-adjusted with `--similarity-threshold` during evaluation.
-
-List clusters from the latest enrolment:
-
-```bash
-.venv/bin/photosift clusters list --database photosift.sqlite3
-```
-
-Protect one cluster, or merge several clusters representing the same person by
-protecting them together:
-
-```bash
-.venv/bin/photosift clusters protect person-001 \
-  --label "Family member" --database photosift.sqlite3
-
-.venv/bin/photosift clusters protect person-002 person-006 \
-  --label "Same person at different ages" --database photosift.sqlite3
-```
-
-Ignore a cluster that does not represent someone to protect:
-
-```bash
-.venv/bin/photosift clusters ignore person-004 \
-  --database photosift.sqlite3
-```
-
-Analyse a cleanup folder against the confirmed protected people:
-
-```bash
-.venv/bin/photosift cleanup /path/to/cleanup/folder \
-  --database photosift.sqlite3
-```
-
-This command only writes recommendations to SQLite. It does not move or delete
-files. Confident protected-person matches are marked Important, uncertain or
-absent matches remain Review, and redundant exact copies can be Suggested for
-deletion while one copy is always retained. Use `--json` for per-file reasons.
-
-## Desktop workflow
-
-The interface follows three steps: **People**, **Review**, and **Organize**.
-Choose a Reference folder and use **Find people**, then protect one or more
-detected groups as separate people with **Protect selected**, or combine
-multiple groups belonging to the same person with **Merge selected**. **Ignore selected** only excludes a group
-from protected people; it never removes a photo. The Review step uses the
-consistent choices **Important**, **Review**, and **Delete**.
-
-PhotoSift starts in dark mode. Theme, local database location, face confidence,
-and minimum face size are available under **Settings**, keeping technical
-configuration out of the main workflow. The review table focuses on
-Recommendation, Your decision, File, and Why; technical details remain in the
-preview panel.
-
-Essential keyboard shortcuts are available on Windows and Linux: `Ctrl+1`,
-`Ctrl+2`, and `Ctrl+3` switch workflow steps; `Ctrl+O` chooses the current
-step's folder; `Ctrl+Enter` finds people or analyses photos; `Ctrl+A` selects
-all visible rows; and `Alt+I`, `Alt+R`, and `Alt+D` assign Important, Review,
-and Delete. `Esc` closes the active dialog. Shortcuts do not run while typing
-in a field, and there is no direct shortcut for a file operation.
-
-After reviewing decisions, **Create organized folders** can either copy or move
-analysed images into `safe`, `review`, and `delete` subfolders. By default,
-each existing folder receives its own buckets—for example,
-`Album/Trip/photo.jpg` becomes `Album/Trip/safe/photo.jpg`. A root-level layout
-is also available. Copy is the recommended mode. Existing folders are reused,
-symlinked or conflicting bucket paths are refused, existing files are never
-overwritten, and the `delete` folder is only a review bucket—it does not delete
-anything. Explicit user decisions override the recommendation; without an
-override, Important maps to `safe`, uncertain images map to `review`, and
-deletion suggestions map to `delete`. Generated bucket folders are excluded
-from later cleanup scans.
-
-Preview a deletion safety audit from the command line:
-
-```bash
-.venv/bin/photosift deletion-plan /path/to/cleanup/folder \
-  --database photosift.sqlite3
-```
-
-The GUI's **Review deletion plan** action shows the same audit. It verifies
-current content hashes, blocks plans that select every identical copy, warns for
-protected-person and manual Review selections, and records the dry run in
-SQLite. If the plan passes, the GUI can move the selected files to the operating
-system recycle bin only after rebuilding the audit, requiring separate warning
-acknowledgement, and requiring an exact typed file-count phrase. File hashes are
-checked again immediately before each move, and every outcome is audited.
-
-Face detection uses a balanced confidence threshold, rejects tiny detections,
-and removes overlapping duplicate boxes. Confidence and minimum face size are
-adjustable in the GUI and CLI; changing either requires re-enrolment. Cleanup analysis also uses a local
-PP-OCR text detector: high-confidence coloured text graphics without a protected
-person can be Suggested for deletion, while white document-like images remain
-Review. These are still recommendations requiring user confirmation.
-
-Face recognition uses a lightweight detector plus an embedding model. A GPU is
-not required. Model binaries are kept outside Git and their paths are supplied
-through the application configuration. Face embeddings and matches are cached
-so unchanged files do not require repeated inference.
-
-## Build a desktop release
-
-Build separately on Windows and Linux; PyInstaller does not cross-compile. Make
-sure the three ONNX files are present under `models/`, then run:
-
-```bash
-.venv/bin/python scripts/check_release_assets.py
+uv run python scripts/check_release_assets.py
 uv run --with pyinstaller pyinstaller PhotoSift.spec --clean --noconfirm
 ```
 
-On Windows, run the same checker with `.venv\Scripts\python` before the
-PyInstaller command. The executable is written under `dist/PhotoSift`. The
-release specification bundles the application logo, the multi-size
-Windows icon, and the locally installed models. The packaged application uses
-the PhotoSift logo in its header and window; Windows builds also use it for the
-executable and taskbar identity.
+Pushing a tag such as `v0.1.0` triggers
+[the release workflow](.github/workflows/release.yml), which builds on separate
+Windows and Linux runners, verifies model and licence hashes, runs tests and the
+public-safety audit, and attaches the resulting archives to the GitHub release.
 
-Every release archive also includes `THIRD_PARTY_NOTICES.md` and the exact
-upstream licence text for each bundled model under `licenses/`. The release
-asset check verifies those licence files against their reviewed hashes.
+## Privacy, licences, and acknowledgements
 
-Before publishing, launch the built executable on the target operating system,
-complete one small reference scan and cleanup scan, verify the three workflow
-steps and both themes, and run the test and public-safety commands below. Model
-files remain excluded from Git history even when a local release build bundles
-them. Review the model licences and redistribution terms before distributing
-those binaries.
+PhotoSift itself is available under the [MIT License](LICENSE). Bundled release
+models retain their upstream terms; exact notices and licence texts are listed
+in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and `licenses/`.
 
-The repository also contains `.github/workflows/release.yml`. Pushing a version
-tag such as `v0.1.0` builds PhotoSift independently on GitHub's Windows and
-Linux runners, downloads and checksum-verifies the models, runs the tests and
-release checks, and attaches `.zip` and `.tar.gz` executables to the matching
-GitHub release. A workflow can also be started manually to test both builds
-without publishing a release.
+PhotoSift uses:
 
-## Run tests
+- [OpenCV](https://opencv.org/) and [OpenCV Zoo](https://github.com/opencv/opencv_zoo)
+  models for local face and text analysis;
+- [Pillow](https://python-pillow.org/) for image decoding and previews;
+- [NumPy](https://numpy.org/) for numerical processing;
+- [Send2Trash](https://github.com/arsenetar/send2trash) for recoverable deletion;
+- Python's Tkinter and SQLite for the desktop UI and local state.
 
-```bash
-.venv/bin/python -m unittest discover -s tests -v
-```
+---
 
+<div align="center">
+  Built for people who want a cleaner photo library without giving up privacy or control.
+</div>
