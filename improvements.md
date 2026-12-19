@@ -1,0 +1,299 @@
+# PhotoSift Performance Improvements
+
+## Purpose
+
+PhotoSift should remain responsive when reviewing anything from a few hundred
+images to collections containing tens of thousands or several lakh images.
+Users with compatible GPUs should be able to enable hardware acceleration, while
+CPU-only systems must remain fully supported.
+
+This document describes a measurement-first performance roadmap. GPU support is
+only one part of the solution: file discovery, decoding, hashing, database work,
+and file organization are usually limited by the CPU or storage device rather
+than the GPU.
+
+## Goals
+
+- Handle very large and deeply nested image collections without loading the
+  whole collection into memory.
+- Keep the interface responsive and show meaningful progress during long jobs.
+- Let users choose between CPU and compatible GPU execution.
+- Select safe defaults automatically without requiring hardware knowledge.
+- Resume interrupted work and avoid repeating analysis for unchanged images.
+- Improve throughput without weakening PhotoSift's privacy or deletion-safety
+  rules.
+- Continue working offline after dependencies and local models are installed.
+
+## Non-goals
+
+- Requiring a dedicated GPU.
+- Uploading images to a cloud GPU or external inference service.
+- Processing every file simultaneously without memory limits.
+- Trading classification quality or deletion safety for headline speed.
+- Assuming that GPU acceleration improves file scanning, hashing, or copying.
+
+## Where time is spent
+
+Before changing the architecture, PhotoSift should measure each stage separately:
+
+| Pipeline stage | Typical bottleneck | Useful optimization |
+| --- | --- | --- |
+| Directory traversal | Filesystem latency | Streaming discovery, bounded queues |
+| Metadata and validation | Storage and CPU | Limited parallel decoding |
+| SHA-256 hashing | Storage and CPU | Chunked reads, bounded CPU workers |
+| Thumbnail generation | CPU | Decode once, resize early, cache results |
+| Face detection | CPU/GPU inference | Batching, optional GPU backend |
+| Face embeddings | CPU/GPU inference | Batch detected face crops |
+| OCR/text detection | CPU/GPU inference | Batching, optional GPU backend |
+| SQLite persistence | Transaction overhead | Batched writes through one writer |
+| Copy/move organization | Storage throughput | Controlled I/O concurrency |
+
+The application should record timing and throughput locally without recording
+image content, filenames, face data, or telemetry. Diagnostic results should be
+visible to the user and exportable only when the user explicitly requests it.
+
+## Proposed execution modes
+
+PhotoSift should offer three understandable modes in Settings:
+
+### Automatic (recommended)
+
+- Detect available CPU cores, RAM, supported GPU backends, and GPU memory.
+- Select conservative worker and batch limits.
+- Prefer a supported GPU for face and text inference.
+- Fall back to CPU cleanly if initialization or inference fails.
+- Show the backend actually in use rather than merely saying "GPU enabled."
+
+### CPU
+
+- Work on every supported Windows/Linux computer.
+- Use bounded parallel workers for safe independent stages.
+- Keep inference concurrency low enough to avoid oversubscription from OpenCV's
+  own internal threads.
+- Provide a low-memory option for older systems.
+
+### GPU
+
+- Be an explicit user choice when a compatible backend is available.
+- Accelerate only face detection, face embeddings, and OCR/text inference.
+- Decode and resize images on the CPU initially unless profiling proves that a
+  GPU decode path is worthwhile.
+- Use adjustable, automatically bounded batches based on available VRAM.
+- Report unsupported drivers or execution providers clearly and offer CPU mode.
+
+The setting should describe privacy accurately: both CPU and GPU modes run
+locally, and neither mode uploads images.
+
+## Optional GPU backends
+
+The first implementation should evaluate the following instead of committing to
+one backend without benchmarks:
+
+1. **ONNX Runtime execution providers**
+   - CUDA for supported NVIDIA GPUs.
+   - DirectML for a broader range of Windows GPUs.
+   - Other providers only when they are stable and realistically packageable.
+   - Advantage: the existing ONNX models can potentially be reused.
+   - Cost: larger platform-specific packages and driver/provider compatibility.
+
+2. **OpenCV DNN acceleration**
+   - May reuse more of the existing OpenCV-based implementation.
+   - Actual backend support varies between prebuilt OpenCV distributions.
+   - CUDA support commonly requires a custom OpenCV build, which complicates
+     releases.
+
+3. **Platform-specific acceleration**
+   - Can be considered later if it provides a meaningful benefit without making
+     maintenance or packaging unreliable.
+
+ONNX Runtime should be benchmarked first because it offers explicit execution
+providers and can preserve an ONNX-based model pipeline. A proof of concept must
+confirm that YuNet, SFace, and PP-OCR produce compatible outputs before any
+backend is adopted.
+
+## Bounded processing pipeline
+
+Large collections should use a streaming producer/consumer pipeline rather than
+building a huge in-memory list:
+
+```text
+folder walker
+    -> validation/hash workers
+    -> decode/resize workers
+    -> bounded inference batches (CPU or GPU)
+    -> recommendation workers
+    -> single batched SQLite writer
+    -> UI progress and previews
+```
+
+Each queue must have a fixed maximum size. Backpressure should pause producers
+when later stages are full, preventing RAM or VRAM exhaustion.
+
+### Worker rules
+
+- Start with conservative automatic limits rather than one worker per CPU core.
+- Keep storage-heavy and CPU-heavy work in separate pools.
+- Avoid concurrent writes from many workers; send results to one database writer.
+- Do not share non-thread-safe OpenCV model objects between workers.
+- Allow cancellation between files and batches.
+- Drain or roll back pending work cleanly when a scan is cancelled.
+- Never run organization or deletion operations in the analysis worker pool.
+
+## Batch inference
+
+GPU acceleration is most useful when inference requests are batched:
+
+- Group resized inputs with compatible shapes where the model permits it.
+- Use a small initial batch and increase it only while memory remains safe.
+- Reduce the batch automatically after an out-of-memory error and retry once.
+- Persist completed batches immediately so a crash does not lose the entire run.
+- Keep face crops associated with their source image using stable internal IDs.
+- Ensure GPU and CPU results stay within documented numerical tolerances.
+
+Some current OpenCV face APIs may operate one image at a time. If so, GPU work
+may require lower-level ONNX inference plus equivalent preprocessing and
+postprocessing. That should be treated as a model-backend project, not a simple
+configuration toggle.
+
+## CPU and storage improvements first
+
+These improvements benefit every user and should be implemented before or
+alongside GPU support:
+
+1. **Stream discovery results** instead of waiting for a complete folder scan.
+2. **Bound parallel hashing and decoding** so fast CPUs do not overwhelm slow
+   disks or consume excessive RAM.
+3. **Decode once per run** and reuse the resized image for preview, face, and
+   content stages where possible.
+4. **Resize before inference** to the smallest dimensions that preserve current
+   detection quality.
+5. **Batch SQLite transactions** rather than committing each result separately.
+6. **Reuse the existing content-hash caches** and expand cache keys carefully to
+   include model version and inference settings.
+7. **Resume interrupted scans** from persisted completed work.
+8. **Prioritize visible work** so the current UI page and selected images become
+   available before the entire collection is finished.
+9. **Use incremental summaries** instead of repeatedly recounting all results.
+10. **Keep generated review buckets excluded** from future scans.
+
+## User experience for long scans
+
+Long-running analysis should display:
+
+- current stage, such as Scanning, Hashing, Faces, Text, or Saving;
+- files discovered, completed, skipped from cache, and failed;
+- current throughput and a clearly labelled approximate remaining time;
+- active backend, for example `CPU`, `CUDA`, or `DirectML`;
+- Pause, Resume, and Cancel controls;
+- a low-memory warning before the operating system begins swapping;
+- recoverable per-file failures without aborting the complete run.
+
+The user should be able to close PhotoSift and continue an incomplete analysis
+later. Partial results must never be presented as a completed scan without a
+clear status.
+
+## Cache and resume design
+
+Cache reuse should depend on at least:
+
+- content hash rather than path alone;
+- model identity and model-file hash;
+- face confidence and minimum face size;
+- preprocessing version and input size;
+- inference backend when backend differences exceed accepted tolerances;
+- recommendation-rule version.
+
+Moving or renaming an unchanged image should not force expensive inference when
+its content hash is already known. Changing a relevant model or setting must
+invalidate only the affected derived results.
+
+## Benchmark plan
+
+Performance decisions should be based on repeatable measurements using synthetic
+or explicitly consented data. Suggested benchmark sizes:
+
+- 1,000 images for rapid development runs;
+- 10,000 images for normal large-library testing;
+- 100,000 images for streaming, resume, and memory testing;
+- a higher-count metadata-only synthetic tree for filesystem scalability.
+
+Record:
+
+- total time and images per second;
+- time per pipeline stage;
+- peak RAM and VRAM;
+- database size and write time;
+- cache-hit rate and resumed-scan time;
+- UI responsiveness and cancellation latency;
+- classification differences between CPU and GPU backends;
+- performance on SSDs and slower hard disks.
+
+Benchmarks must not be committed with real family photos, face embeddings, local
+database contents, or absolute machine-specific paths.
+
+## Acceptance criteria
+
+A performance change is ready only when:
+
+- output categories and safety findings remain equivalent to the reference CPU
+  implementation within documented numerical tolerances;
+- all existing tests pass and new concurrency regressions have tests;
+- memory usage stays bounded as the number of images grows;
+- cancellation leaves the database consistent;
+- an interrupted run can resume without repeating completed inference;
+- GPU failure falls back safely or stops with an actionable message;
+- CPU-only installation and release builds remain supported;
+- no image or derived private data leaves the computer;
+- deletion-plan rebuilding and per-file hash revalidation remain unchanged.
+
+## Phased roadmap
+
+### Phase 1: Measure and establish baselines
+
+- Add local per-stage timers and a benchmark command.
+- Benchmark small and large synthetic collections.
+- Identify whether storage, decoding, inference, or database writes dominate.
+- Add memory and cancellation regression tests.
+
+### Phase 2: Optimize the CPU pipeline
+
+- Stream file discovery and results.
+- Add bounded workers for hashing and decoding.
+- Introduce a single batched SQLite writer.
+- Reuse decoded/resized images within a run.
+- Add pause, resume, and reliable cancellation.
+
+### Phase 3: Add backend abstraction
+
+- Separate preprocessing, inference, and postprocessing interfaces.
+- Keep the current CPU implementation as the reference backend.
+- Add backend capability detection and diagnostics.
+- Test numerical compatibility and cache-key behavior.
+
+### Phase 4: Prototype optional GPU inference
+
+- Benchmark ONNX Runtime CUDA and DirectML where supported.
+- Add bounded dynamic batching for face and text models.
+- Implement VRAM-aware limits and controlled fallback.
+- Compare speed, memory, and classification output with CPU mode.
+
+### Phase 5: Product integration
+
+- Add Automatic, CPU, and GPU choices to Settings.
+- Display the active backend and progress by stage.
+- Package optional providers without breaking normal releases.
+- Publish supported hardware/driver guidance and troubleshooting steps.
+
+### Phase 6: Large-library validation
+
+- Test 10,000- and 100,000-image runs on Windows and Linux.
+- Test slow disks, low-memory systems, cancellation, crashes, and resume.
+- Tune default worker counts and batch sizes from collected local benchmarks.
+- Document realistic performance ranges rather than promising a fixed speedup.
+
+## Key decision
+
+PhotoSift should support optional local GPU acceleration, but it should not be
+designed as "GPU or slow." The scalable solution is a bounded, resumable pipeline
+with effective caching and parallel CPU/storage work. GPU batching is then an
+additional accelerator for the inference stages that actually benefit from it.
