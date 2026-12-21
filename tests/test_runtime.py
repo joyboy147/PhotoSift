@@ -12,7 +12,11 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(profile.execution_device, "cpu")
         self.assertGreaterEqual(profile.inference_workers, 1)
         self.assertLessEqual(profile.inference_workers, 4)
+        self.assertGreaterEqual(profile.scan_workers, 1)
+        self.assertLessEqual(profile.scan_workers, 8)
+        self.assertGreaterEqual(profile.max_in_flight_files, profile.scan_workers)
         self.assertEqual(profile.max_inference_edge, 1280)
+        self.assertIn("opencv-cpu", profile.available_backends)
 
 
 if __name__ == "__main__":

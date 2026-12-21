@@ -69,9 +69,13 @@ class OpenCvTextGraphicEngine:
         return self._model_key
 
     def analyse(self, image_path: str | Path) -> ContentSignals:
+        image = decode_opencv_image(self._cv2, self._np, image_path)
+        return self.analyse_image(image)
+
+    def analyse_image(self, image: object) -> ContentSignals:
+        """Analyse an already-decoded BGR image for shared CPU pipelines."""
         cv2 = self._cv2
         np = self._np
-        image = decode_opencv_image(cv2, np, image_path)
         resized = cv2.resize(image, (self._input_size, self._input_size))
         boxes, scores = self._model.detect(resized)
         region_count = len(boxes)

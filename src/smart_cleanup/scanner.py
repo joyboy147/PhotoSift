@@ -4,13 +4,20 @@ import hashlib
 import os
 import threading
 from collections.abc import Iterator
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
 from smart_cleanup.buckets import is_bucket_name
 from smart_cleanup.models import FolderRole, ImageRecord, ScanFailure, ScanResult
-from smart_cleanup.progress import OperationCancelled, ProgressCallback, ProgressUpdate
+from smart_cleanup.progress import (
+    OperationCancelled,
+    PauseController,
+    ProgressCallback,
+    ProgressUpdate,
+)
+from smart_cleanup.runtime import recommended_profile
 
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
@@ -69,6 +76,9 @@ def scan_folder(
     *,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
+    pause_controller: PauseController | None = None,
+    workers: int | None = None,
+    max_in_flight: int | None = None,
 ) -> ScanResult:
     root = Path(folder).expanduser().resolve()
     if not root.exists():
@@ -80,51 +90,108 @@ def scan_folder(
 
     if progress is not None:
         progress(ProgressUpdate(stage="Discovering images"))
-    candidates = list(_candidate_files(root, skip_buckets=role == "cleanup"))
+    profile = recommended_profile()
+    worker_count = profile.scan_workers if workers is None else workers
+    if worker_count < 1:
+        raise ValueError("scan workers must be at least 1")
+    in_flight_limit = (
+        profile.max_in_flight_files if max_in_flight is None else max_in_flight
+    )
+    if in_flight_limit < worker_count:
+        raise ValueError("max in-flight files must be at least the worker count")
+
     total_bytes = 0
-    for path in candidates:
-        try:
-            total_bytes += path.stat().st_size
-        except OSError:
-            pass
     images: list[ImageRecord] = []
     failures: list[ScanFailure] = []
     processed_bytes = 0
-    for index, path in enumerate(candidates, 1):
+    completed = 0
+    discovered = 0
+    candidates = _candidate_files(root, skip_buckets=role == "cleanup")
+    exhausted = False
+    pending: dict[Future[ImageRecord], tuple[Path, int]] = {}
+    expected_errors = (
+        OSError,
+        ValueError,
+        EOFError,
+        SyntaxError,
+        Image.DecompressionBombError,
+        UnidentifiedImageError,
+    )
+
+    def check_control() -> None:
+        if pause_controller is not None:
+            pause_controller.wait_if_paused(cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             raise OperationCancelled("Analysis cancelled safely between images.")
-        try:
-            images.append(inspect_image(path, root, role))
-        except (
-            OSError,
-            ValueError,
-            EOFError,
-            SyntaxError,
-            Image.DecompressionBombError,
-            UnidentifiedImageError,
-        ) as error:
-            failures.append(
-                ScanFailure(
-                    path=path.resolve(), reason=str(error) or type(error).__name__
-                )
+
+    def fill(executor: ThreadPoolExecutor) -> None:
+        nonlocal discovered, exhausted, total_bytes
+        while not exhausted and len(pending) < in_flight_limit:
+            check_control()
+            try:
+                path = next(candidates)
+            except StopIteration:
+                exhausted = True
+                return
+            try:
+                size = path.stat().st_size
+            except OSError:
+                size = 0
+            discovered += 1
+            total_bytes += size
+            pending[executor.submit(inspect_image, path, root, role)] = (path, size)
+
+    with ThreadPoolExecutor(
+        max_workers=worker_count,
+        thread_name_prefix="photosift-scan",
+    ) as executor:
+        fill(executor)
+        while pending:
+            check_control()
+            finished, _ = wait(tuple(pending), return_when=FIRST_COMPLETED)
+            for future in finished:
+                path, size = pending.pop(future)
+                try:
+                    images.append(future.result())
+                except expected_errors as error:
+                    failures.append(
+                        ScanFailure(
+                            path=path.resolve(),
+                            reason=str(error) or type(error).__name__,
+                        )
+                    )
+                completed += 1
+                processed_bytes += size
+                if progress is not None:
+                    progress(
+                        ProgressUpdate(
+                            stage="Scanning and hashing",
+                            completed=completed,
+                            total=discovered if exhausted else None,
+                            processed_bytes=processed_bytes,
+                            total_bytes=total_bytes if exhausted else None,
+                            succeeded=len(images),
+                            failed=len(failures),
+                            detail=path.name,
+                        )
+                    )
+                check_control()
+            fill(executor)
+
+    images.sort(key=lambda item: str(item.path))
+    failures.sort(key=lambda item: str(item.path))
+    if progress is not None:
+        progress(
+            ProgressUpdate(
+                stage="Scanning and hashing",
+                completed=completed,
+                total=discovered,
+                processed_bytes=processed_bytes,
+                total_bytes=total_bytes,
+                succeeded=len(images),
+                failed=len(failures),
             )
-        try:
-            processed_bytes += path.stat().st_size
-        except OSError:
-            pass
-        if progress is not None:
-            progress(
-                ProgressUpdate(
-                    stage="Scanning and hashing",
-                    completed=index,
-                    total=len(candidates),
-                    processed_bytes=processed_bytes,
-                    total_bytes=total_bytes,
-                    succeeded=len(images),
-                    failed=len(failures),
-                    detail=path.name,
-                )
-            )
+        )
 
     return ScanResult(
         root=root,

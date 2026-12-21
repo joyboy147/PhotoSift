@@ -2,11 +2,13 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
+from smart_cleanup.backends import AnalysisBackend, OpenCvCpuBackend
 from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.duplicates import find_exact_duplicates
 from smart_cleanup.face_store import FaceCache
@@ -17,7 +19,13 @@ from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.scanner import scan_folder
 from smart_cleanup.content import ContentEngine, ContentSignals
 from smart_cleanup.content_store import ContentCache
-from smart_cleanup.progress import OperationCancelled, ProgressCallback, ProgressUpdate
+from smart_cleanup.performance import PerformanceRecorder, PerformanceReport
+from smart_cleanup.progress import (
+    OperationCancelled,
+    PauseController,
+    ProgressCallback,
+    ProgressUpdate,
+)
 
 
 RecommendationCategory = Literal[
@@ -45,6 +53,8 @@ class CleanupSummary:
     recommendations: tuple[ImageRecommendation, ...]
     analysed_images: int
     cached_images: int
+    performance: PerformanceReport | None = None
+    backend_id: str = "unknown"
 
     def count(self, category: RecommendationCategory) -> int:
         return sum(item.category == category for item in self.recommendations)
@@ -125,28 +135,58 @@ def analyse_cleanup_folder(
     lighting_analyser: Callable[[Path], LightingSignals] = analyse_lighting,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
+    pause_controller: PauseController | None = None,
+    backend: AnalysisBackend | None = None,
+    scan_workers: int | None = None,
+    performance_recorder: PerformanceRecorder | None = None,
 ) -> CleanupSummary:
     if not -1.0 <= match_threshold <= 1.0:
         raise ValueError("match threshold must be between -1 and 1")
-    protected = PeopleStore(database_path).load_protected_embeddings(engine.model_key)
+    active_backend = backend or OpenCvCpuBackend(
+        engine,
+        content_engine,
+        lighting_analyser,
+    )
+    recorder = performance_recorder or PerformanceRecorder()
+    protected = PeopleStore(database_path).load_protected_embeddings(
+        active_backend.face_model_key
+    )
     if not protected:
         raise ValueError("no protected people exist; confirm reference clusters first")
 
+    started = time.perf_counter()
     result = scan_folder(
         folder,
         role="cleanup",
         progress=progress,
         cancel_event=cancel_event,
+        pause_controller=pause_controller,
+        workers=scan_workers,
+    )
+    recorder.record(
+        "scan_and_hash",
+        time.perf_counter() - started,
+        items=len(result.images) + len(result.failures),
+        bytes_processed=sum(image.size_bytes for image in result.images),
     )
     if cancel_event is not None and cancel_event.is_set():
         raise OperationCancelled("Analysis cancelled before results were saved.")
     if progress is not None:
         progress(ProgressUpdate(stage="Saving scan results"))
-    scan_id = ScanDatabase(database_path).save_scan(
-        result.root, result.role, result.images, result.failures
-    )
+    with recorder.stage(
+        "persist_scan",
+        items=len(result.images),
+        bytes_processed=sum(image.size_bytes for image in result.images),
+    ):
+        scan_id = ScanDatabase(database_path).save_scan(
+            result.root, result.role, result.images, result.failures
+        )
     cache = FaceCache(database_path)
-    content_cache = ContentCache(database_path) if content_engine is not None else None
+    content_cache = (
+        ContentCache(database_path)
+        if active_backend.content_model_key is not None
+        else None
+    )
     analysed_images = 0
     cached_images = 0
     analysis_failures = 0
@@ -154,43 +194,91 @@ def analyse_cleanup_folder(
 
     total_bytes = sum(image.size_bytes for image in result.images)
     processed_bytes = 0
+    stage_seconds = {
+        "decode": 0.0,
+        "face_analysis": 0.0,
+        "lighting_analysis": 0.0,
+        "content_analysis": 0.0,
+    }
     for index, image in enumerate(result.images, 1):
+        if pause_controller is not None:
+            pause_controller.wait_if_paused(cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             raise OperationCancelled("Analysis cancelled safely between images.")
         analysis_errors: list[str] = []
+
+        decoded_image = None
+        started = time.perf_counter()
         try:
-            observations = cache.load(image.content_hash, engine.model_key)
-            if observations is None:
-                observations = engine.analyse(image.path)
-                cache.save(image.content_hash, engine.model_key, observations)
-                analysed_images += 1
-            else:
-                cached_images += 1
+            decoded_image = active_backend.decode(image.path)
         except Exception as error:
-            observations = ()
-            analysis_errors.append(f"Face analysis failed: {error}")
+            analysis_errors.append(f"Image decode failed: {error}")
+        finally:
+            stage_seconds["decode"] += time.perf_counter() - started
+
+        observations = ()
+        if decoded_image is not None:
+            try:
+                observations = cache.load(
+                    image.content_hash, active_backend.face_model_key
+                )
+                if observations is None:
+                    started = time.perf_counter()
+                    observations = active_backend.analyse_faces(
+                        image.path, decoded_image
+                    )
+                    stage_seconds["face_analysis"] += time.perf_counter() - started
+                    cache.save(
+                        image.content_hash,
+                        active_backend.face_model_key,
+                        observations,
+                    )
+                    analysed_images += 1
+                else:
+                    cached_images += 1
+            except Exception as error:
+                observations = ()
+                analysis_errors.append(f"Face analysis failed: {error}")
 
         best_match = _strongest_match(observations, protected, match_threshold)
         lighting_reasons: tuple[str, ...] = ()
-        try:
-            lighting = lighting_analyser(image.path)
-            if lighting.low_light:
-                lighting_reasons = ("Low-light image; manual review recommended",)
-            elif lighting.backlit:
-                lighting_reasons = ("Backlit image; manual review recommended",)
-        except Exception as error:
-            analysis_errors.append(f"Lighting analysis failed: {error}")
+        if decoded_image is not None:
+            started = time.perf_counter()
+            try:
+                lighting = active_backend.analyse_lighting(
+                    image.path, decoded_image
+                )
+                if lighting.low_light:
+                    lighting_reasons = ("Low-light image; manual review recommended",)
+                elif lighting.backlit:
+                    lighting_reasons = ("Backlit image; manual review recommended",)
+            except Exception as error:
+                analysis_errors.append(f"Lighting analysis failed: {error}")
+            finally:
+                stage_seconds["lighting_analysis"] += (
+                    time.perf_counter() - started
+                )
         content_signals = None
-        if content_engine is not None and content_cache is not None:
+        if decoded_image is not None and content_cache is not None:
             try:
                 content_signals = content_cache.load(
-                    image.content_hash, content_engine.model_key
+                    image.content_hash,
+                    active_backend.content_model_key or "",
                 )
                 if content_signals is None:
-                    content_signals = content_engine.analyse(image.path)
-                    content_cache.save(
-                        image.content_hash, content_engine.model_key, content_signals
+                    started = time.perf_counter()
+                    content_signals = active_backend.analyse_content(
+                        image.path, decoded_image
                     )
+                    stage_seconds["content_analysis"] += (
+                        time.perf_counter() - started
+                    )
+                    if content_signals is not None:
+                        content_cache.save(
+                            image.content_hash,
+                            active_backend.content_model_key or "",
+                            content_signals,
+                        )
             except Exception as error:
                 analysis_errors.append(f"Text analysis failed: {error}")
                 content_signals = None
@@ -270,6 +358,14 @@ def analyse_cleanup_folder(
                 )
             )
 
+    for stage_name, seconds in stage_seconds.items():
+        recorder.record(
+            stage_name,
+            seconds,
+            items=len(result.images),
+            bytes_processed=total_bytes,
+        )
+
     if progress is not None:
         progress(
             ProgressUpdate(
@@ -281,38 +377,44 @@ def analyse_cleanup_folder(
     if cancel_event is not None and cancel_event.is_set():
         raise OperationCancelled("Analysis cancelled before duplicate detection.")
     by_path = {item.image.path: index for index, item in enumerate(recommendations)}
-    for duplicate_group in find_exact_duplicates(result.images):
-        keeper = min(duplicate_group.files, key=lambda item: str(item.path))
-        keeper_index = by_path[keeper.path]
-        keeper_recommendation = recommendations[keeper_index]
-        recommendations[keeper_index] = replace(
-            keeper_recommendation,
-            reasons=keeper_recommendation.reasons
-            + (f"Retained copy for {len(duplicate_group.files)} exact duplicates",),
-        )
-        for duplicate in duplicate_group.files:
-            if duplicate.path == keeper.path:
-                continue
-            index = by_path[duplicate.path]
-            prior = recommendations[index]
-            recommendations[index] = replace(
-                prior,
-                category="suggested_for_deletion",
-                duplicate_of=keeper.path,
-                reasons=prior.reasons + (
-                    "Exact duplicate",
-                    f"Retained copy: {keeper.path}",
-                ),
+    with recorder.stage("duplicate_detection", items=len(result.images)):
+        for duplicate_group in find_exact_duplicates(result.images):
+            keeper = min(duplicate_group.files, key=lambda item: str(item.path))
+            keeper_index = by_path[keeper.path]
+            keeper_recommendation = recommendations[keeper_index]
+            recommendations[keeper_index] = replace(
+                keeper_recommendation,
+                reasons=keeper_recommendation.reasons
+                + (f"Retained copy for {len(duplicate_group.files)} exact duplicates",),
             )
+            for duplicate in duplicate_group.files:
+                if duplicate.path == keeper.path:
+                    continue
+                index = by_path[duplicate.path]
+                prior = recommendations[index]
+                recommendations[index] = replace(
+                    prior,
+                    category="suggested_for_deletion",
+                    duplicate_of=keeper.path,
+                    reasons=prior.reasons + (
+                        "Exact duplicate",
+                        f"Retained copy: {keeper.path}",
+                    ),
+                )
 
     ordered = tuple(sorted(recommendations, key=lambda item: str(item.image.path)))
     if progress is not None:
         progress(ProgressUpdate(stage="Saving recommendations"))
     if cancel_event is not None and cancel_event.is_set():
         raise OperationCancelled("Analysis cancelled before recommendations were saved.")
-    cleanup_run_id = _persist_cleanup_run(
-        database_path, scan_id, engine.model_key, match_threshold, ordered
-    )
+    with recorder.stage("persist_recommendations", items=len(ordered)):
+        cleanup_run_id = _persist_cleanup_run(
+            database_path,
+            scan_id,
+            active_backend.face_model_key,
+            match_threshold,
+            ordered,
+        )
     summary = CleanupSummary(
         scan_id=scan_id,
         cleanup_run_id=cleanup_run_id,
@@ -320,6 +422,8 @@ def analyse_cleanup_folder(
         recommendations=ordered,
         analysed_images=analysed_images,
         cached_images=cached_images,
+        performance=recorder.report(),
+        backend_id=active_backend.capabilities.backend_id,
     )
     if progress is not None:
         progress(

@@ -10,7 +10,7 @@ from smart_cleanup.buckets import BUCKET_NAMES as _BUCKET_NAMES, is_bucket_name
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.decisions import UserDecision
 from smart_cleanup.scanner import sha256_file
-from smart_cleanup.progress import ProgressCallback, ProgressUpdate
+from smart_cleanup.progress import PauseController, ProgressCallback, ProgressUpdate
 
 
 SegregationMode = Literal["copy", "move"]
@@ -115,6 +115,7 @@ def segregate_recommendations(
     layout: SegregationLayout = "nested",
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
+    pause_controller: PauseController | None = None,
 ) -> SegregationResult:
     if mode not in {"copy", "move"}:
         raise ValueError(f"unsupported segregation mode: {mode}")
@@ -159,6 +160,8 @@ def segregate_recommendations(
         )
 
     for index, recommendation in enumerate(recommendations, 1):
+        if pause_controller is not None:
+            pause_controller.wait_if_paused(cancel_event)
         if cancel_event is not None and cancel_event.is_set():
             cancelled = True
             break

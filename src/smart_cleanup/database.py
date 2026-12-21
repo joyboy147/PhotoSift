@@ -225,9 +225,8 @@ class ScanDatabase:
                 (str(root), role),
             )
             scan_id = int(cursor.lastrowid)
-            for image in images:
-                connection.execute(
-                    """
+            connection.executemany(
+                """
                     INSERT INTO files(
                         absolute_path, root_path, role, size_bytes, modified_ns,
                         width, height, image_format, content_hash, last_scan_id
@@ -242,7 +241,8 @@ class ScanDatabase:
                         image_format=excluded.image_format,
                         content_hash=excluded.content_hash,
                         last_scan_id=excluded.last_scan_id
-                    """,
+                """,
+                (
                     (
                         str(image.path),
                         str(image.root),
@@ -254,8 +254,10 @@ class ScanDatabase:
                         image.image_format,
                         image.content_hash,
                         scan_id,
-                    ),
-                )
+                    )
+                    for image in images
+                ),
+            )
             connection.executemany(
                 "INSERT INTO scan_failures(scan_id, absolute_path, reason) VALUES (?, ?, ?)",
                 ((scan_id, str(item.path), item.reason) for item in failures),

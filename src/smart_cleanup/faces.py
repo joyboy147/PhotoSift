@@ -171,9 +171,12 @@ class OpenCvFaceEngine:
         return self._model_key
 
     def analyse(self, image_path: str | Path) -> tuple[FaceObservation, ...]:
-        cv2 = self._cv2
-        image = decode_opencv_image(cv2, self._np, image_path)
+        image = decode_opencv_image(self._cv2, self._np, image_path)
+        return self.analyse_image(image)
 
+    def analyse_image(self, image: object) -> tuple[FaceObservation, ...]:
+        """Analyse an already-decoded BGR image for shared CPU pipelines."""
+        cv2 = self._cv2
         original_height, original_width = image.shape[:2]
         largest_edge = max(original_width, original_height)
         scale = min(1.0, self._max_edge / largest_edge)

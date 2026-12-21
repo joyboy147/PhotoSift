@@ -18,6 +18,7 @@ from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.progress import (
     OperationCancelled,
+    PauseController,
     ProgressCallback,
     ProgressEstimator,
     ProgressUpdate,
@@ -160,7 +161,9 @@ class PhotoSiftApp:
         self._progress_dialog: tk.Toplevel | None = None
         self._progress_bar: ttk.Progressbar | None = None
         self._progress_cancel_button: ttk.Button | None = None
+        self._progress_pause_button: ttk.Button | None = None
         self._progress_cancel_event: threading.Event | None = None
+        self._progress_pause_controller: PauseController | None = None
         self._progress_estimator: ProgressEstimator | None = None
         self._progress_stage_var = tk.StringVar()
         self._progress_count_var = tk.StringVar()
@@ -1030,13 +1033,14 @@ class PhotoSiftApp:
             return
         self.cleanup_status_var.set("Matching cleanup images against protected people...")
         self._run_with_progress(
-            lambda progress, cancel_event: analyse_cleanup_folder(
+            lambda progress, cancel_event, pause_controller: analyse_cleanup_folder(
                 folder,
                 database,
                 self._face_engine(threshold, min_size),
                 content_engine=OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL),
                 progress=progress,
                 cancel_event=cancel_event,
+                pause_controller=pause_controller,
             ),
             self._cleanup_finished,
             title="Analyzing photos",
@@ -1255,7 +1259,7 @@ class PhotoSiftApp:
             decisions = dict(self._decisions)
             dialog.destroy()
             self._run_with_progress(
-                lambda progress, cancel_event: segregate_recommendations(
+                lambda progress, cancel_event, pause_controller: segregate_recommendations(
                     root,
                     recommendations,
                     decisions,
@@ -1263,6 +1267,7 @@ class PhotoSiftApp:
                     layout=layout,  # type: ignore[arg-type]
                     progress=progress,
                     cancel_event=cancel_event,
+                    pause_controller=pause_controller,
                 ),
                 self._segregation_finished,
                 title="Organizing photos",
@@ -1573,8 +1578,8 @@ class PhotoSiftApp:
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
         dialog.title(title)
-        dialog.geometry("620x330")
-        dialog.minsize(540, 310)
+        dialog.geometry("620x360")
+        dialog.minsize(540, 340)
         dialog.transient(self.root)
         dialog.grab_set()
         dialog.protocol("WM_DELETE_WINDOW", self._request_progress_cancel)
@@ -1618,13 +1623,20 @@ class PhotoSiftApp:
             style="Status.TLabel",
         ).pack(anchor="w", pady=(5, 0))
 
+        button_row = ttk.Frame(frame)
+        button_row.pack(side="bottom", fill="x", pady=(16, 0))
         cancel_button = ttk.Button(
-            frame, text="Cancel safely", command=self._request_progress_cancel
+            button_row, text="Cancel safely", command=self._request_progress_cancel
         )
-        cancel_button.pack(side="bottom", anchor="e", pady=(16, 0))
+        cancel_button.pack(side="right")
+        pause_button = ttk.Button(
+            button_row, text="Pause", command=self._toggle_progress_pause
+        )
+        pause_button.pack(side="right", padx=(0, 8))
         self._progress_dialog = dialog
         self._progress_bar = progress_bar
         self._progress_cancel_button = cancel_button
+        self._progress_pause_button = pause_button
         self._progress_estimator = ProgressEstimator()
         self._progress_stage_var.set("Starting…")
         self._progress_count_var.set("Preparing local processing")
@@ -1635,12 +1647,35 @@ class PhotoSiftApp:
         if self._progress_cancel_event is None:
             return
         self._progress_cancel_event.set()
+        if self._progress_pause_controller is not None:
+            self._progress_pause_controller.resume()
         self._progress_stage_var.set("Cancelling safely…")
         self._progress_detail_var.set(
             "The current file will finish before PhotoSift stops."
         )
         if self._progress_cancel_button is not None:
             self._progress_cancel_button.configure(state="disabled")
+        if self._progress_pause_button is not None:
+            self._progress_pause_button.configure(state="disabled")
+
+    def _toggle_progress_pause(self) -> None:
+        controller = self._progress_pause_controller
+        if controller is None:
+            return
+        if controller.paused:
+            controller.resume()
+            self._progress_estimator = ProgressEstimator()
+            self._progress_stage_var.set("Resuming…")
+            if self._progress_pause_button is not None:
+                self._progress_pause_button.configure(text="Pause")
+        else:
+            controller.pause()
+            self._progress_stage_var.set("Paused")
+            self._progress_detail_var.set(
+                "Current work will pause at the next safe file boundary."
+            )
+            if self._progress_pause_button is not None:
+                self._progress_pause_button.configure(text="Resume")
 
     def _close_progress_dialog(self) -> None:
         if self._progress_bar is not None and self._progress_indeterminate:
@@ -1650,7 +1685,9 @@ class PhotoSiftApp:
         self._progress_dialog = None
         self._progress_bar = None
         self._progress_cancel_button = None
+        self._progress_pause_button = None
         self._progress_cancel_event = None
+        self._progress_pause_controller = None
         self._progress_estimator = None
         self._progress_indeterminate = False
 
@@ -1659,7 +1696,11 @@ class PhotoSiftApp:
             return
         if self._progress_estimator is not None:
             update = self._progress_estimator.add_eta(update)
-        self._progress_stage_var.set(update.stage)
+        if (
+            self._progress_pause_controller is None
+            or not self._progress_pause_controller.paused
+        ):
+            self._progress_stage_var.set(update.stage)
         if update.total is not None and update.total > 0:
             if self._progress_indeterminate:
                 self._progress_bar.stop()
@@ -1701,18 +1742,24 @@ class PhotoSiftApp:
 
     def _run_with_progress(
         self,
-        operation: Callable[[ProgressCallback, threading.Event], Any],
+        operation: Callable[
+            [ProgressCallback, threading.Event, PauseController], Any
+        ],
         on_success: Callable[[Any], None],
         *,
         title: str,
         description: str,
     ) -> None:
         if self._busy:
-            messagebox.showinfo("Operation running", "Wait for the current operation to finish.")
+            messagebox.showinfo(
+                "Operation running", "Wait for the current operation to finish."
+            )
             return
         self._set_busy(True)
         cancel_event = threading.Event()
+        pause_controller = PauseController()
         self._progress_cancel_event = cancel_event
+        self._progress_pause_controller = pause_controller
         self._open_progress_dialog(title, description)
 
         def report(update: ProgressUpdate) -> None:
@@ -1720,7 +1767,7 @@ class PhotoSiftApp:
 
         def worker() -> None:
             try:
-                value = operation(report, cancel_event)
+                value = operation(report, cancel_event, pause_controller)
             except Exception as error:
                 self._work_queue.put((False, error, on_success))
             else:

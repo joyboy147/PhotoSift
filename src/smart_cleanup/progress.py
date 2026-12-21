@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -26,6 +27,37 @@ ProgressCallback = Callable[[ProgressUpdate], None]
 
 class OperationCancelled(RuntimeError):
     """Raised when a user cancels work at a safe operation boundary."""
+
+
+class PauseController:
+    """Cooperative pause gate checked only at safe operation boundaries."""
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._paused = False
+
+    @property
+    def paused(self) -> bool:
+        with self._condition:
+            return self._paused
+
+    def pause(self) -> None:
+        with self._condition:
+            self._paused = True
+
+    def resume(self) -> None:
+        with self._condition:
+            self._paused = False
+            self._condition.notify_all()
+
+    def wait_if_paused(
+        self, cancel_event: threading.Event | None = None
+    ) -> None:
+        with self._condition:
+            while self._paused:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise OperationCancelled("Operation cancelled while paused.")
+                self._condition.wait(timeout=0.1)
 
 
 class ProgressEstimator:

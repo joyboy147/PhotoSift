@@ -143,7 +143,8 @@ Then follow the three tabs:
 
 During analysis and folder organization, PhotoSift shows the current stage,
 completed files and bytes, processing speed, an approximate remaining time, and
-per-operation outcomes. Long operations can be cancelled safely between files.
+per-operation outcomes. Long operations can be paused, resumed, or cancelled
+safely between files.
 
 Useful shortcuts:
 
@@ -183,6 +184,9 @@ uv run photosift cleanup /path/to/photos
 
 # Preview the deletion safety audit; this does not delete anything
 uv run photosift deletion-plan /path/to/photos
+
+# Measure bounded local scan throughput without modifying files
+uv run photosift benchmark /path/to/photos --workers 4 --iterations 3
 ```
 
 Pass `--database /path/to/photosift.sqlite3` to use a custom local database and
@@ -212,6 +216,8 @@ src/smart_cleanup/
 ├── scanner.py        # recursive discovery, validation, and hashing
 ├── faces.py          # YuNet detection and SFace embeddings
 ├── content.py        # PP-OCR text-layout analysis
+├── backends.py       # local inference backend contract and CPU reference backend
+├── performance.py    # local-only stage timing and benchmark measurements
 ├── enrollment.py     # reference-folder face clustering
 ├── cleanup.py        # explainable cleanup recommendations
 ├── decisions.py      # persistent user overrides
@@ -221,6 +227,18 @@ src/smart_cleanup/
 ├── gui.py            # Tkinter desktop interface
 └── cli.py            # command-line workflows
 ```
+
+The CPU pipeline discovers files incrementally, bounds its in-flight hashing and
+validation work, batches SQLite writes, decodes each cleanup image once for the
+OpenCV backend, and reuses per-image face/content caches after interruption.
+`photosift doctor` reports backend capabilities and conservative worker limits.
+The optional synthetic benchmark helper can be run with:
+
+```bash
+uv run python scripts/benchmark_pipeline.py --images 1000 --workers 4
+```
+
+It creates its data in a temporary directory and does not use personal photos.
 
 For product rationale and planned improvements, read
 [PROJECT_PLAN.md](PROJECT_PLAN.md).

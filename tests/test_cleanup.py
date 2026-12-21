@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from smart_cleanup.enrollment import enroll_reference_folder
 from smart_cleanup.faces import FaceObservation
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.content import ContentSignals
+from smart_cleanup.progress import OperationCancelled
 from smart_cleanup.lighting import LightingSignals
 
 
@@ -54,6 +56,54 @@ class FailingFaceEngine(ColorFaceEngine):
 
 
 class CleanupTests(unittest.TestCase):
+    def test_cancelled_analysis_resumes_from_per_image_face_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            for name, colour in (
+                ("a.png", (0, 120, 0)),
+                ("b.png", (120, 120, 0)),
+                ("c.png", (240, 240, 240)),
+            ):
+                Image.new("RGB", (20, 20), colour).save(cleanup / name)
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(
+                reference, database, ColorFaceEngine()
+            )
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+            engine = ColorFaceEngine()
+            cancel_event = threading.Event()
+
+            def cancel_after_first(update: object) -> None:
+                if (
+                    getattr(update, "stage", "") == "Analyzing faces and content"
+                    and getattr(update, "completed", 0) == 1
+                ):
+                    cancel_event.set()
+
+            with self.assertRaises(OperationCancelled):
+                analyse_cleanup_folder(
+                    cleanup,
+                    database,
+                    engine,
+                    progress=cancel_after_first,
+                    cancel_event=cancel_event,
+                )
+            self.assertEqual(len(engine.calls), 1)
+
+            cancel_event.clear()
+            summary = analyse_cleanup_folder(cleanup, database, engine)
+
+            self.assertEqual(len(summary.recommendations), 3)
+            self.assertEqual(len(engine.calls), 3)
+            self.assertEqual(summary.cached_images, 1)
+            self.assertIsNotNone(summary.performance)
+            self.assertEqual(summary.backend_id, "opencv-cpu")
+
     def test_matches_protected_faces_and_only_suggests_exact_duplicate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

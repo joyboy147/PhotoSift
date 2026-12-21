@@ -15,6 +15,7 @@ from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 from smart_cleanup.deletion import build_deletion_plan, record_dry_run
 from smart_cleanup.content import OpenCvTextGraphicEngine
 from smart_cleanup.paths import DEFAULT_TEXT_MODEL
+from smart_cleanup.benchmark import benchmark_scan
 
 
 DEFAULT_DATABASE = Path("photosift.sqlite3")
@@ -137,6 +138,14 @@ def _build_parser() -> argparse.ArgumentParser:
         "--database", type=Path, default=DEFAULT_DATABASE
     )
     deletion_plan.add_argument("--json", action="store_true", help="emit JSON")
+    benchmark = commands.add_parser(
+        "benchmark", help="measure bounded local scan throughput without modifying files"
+    )
+    benchmark.add_argument("folder", type=Path)
+    benchmark.add_argument("--workers", type=int)
+    benchmark.add_argument("--max-in-flight", type=int)
+    benchmark.add_argument("--iterations", type=int, default=3)
+    benchmark.add_argument("--json", action="store_true", help="emit JSON")
     commands.add_parser("doctor", help="show the CPU-first runtime configuration")
     return parser
 
@@ -152,6 +161,10 @@ def _enrollment_dict(summary: EnrollmentSummary) -> dict[str, Any]:
         "cluster_count": len(summary.clusters),
         "analysed_images": summary.analysed_images,
         "cached_images": summary.cached_images,
+        "backend": summary.backend_id,
+        "performance": None
+        if summary.performance is None
+        else summary.performance.as_dict(),
         "clusters": [
             {
                 "cluster_id": cluster.cluster_id,
@@ -220,6 +233,34 @@ def main(argv: list[str] | None = None) -> int:
     if arguments.command == "doctor":
         print(json.dumps(recommended_profile().as_dict(), indent=2))
         return 0
+    if arguments.command == "benchmark":
+        profile = recommended_profile()
+        workers = arguments.workers or profile.scan_workers
+        try:
+            result = benchmark_scan(
+                arguments.folder,
+                workers=workers,
+                max_in_flight=arguments.max_in_flight,
+                iterations=arguments.iterations,
+            )
+        except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError) as error:
+            print(f"Error: {error}")
+            return 2
+        data = result.as_dict()
+        if arguments.json:
+            print(json.dumps(data, indent=2))
+        else:
+            print(f"Folder: {result.folder}")
+            print(f"Workers: {result.workers}")
+            print(f"Bounded in-flight files: {result.max_in_flight}")
+            print(f"Iterations: {len(result.runs)}")
+            print(f"Median time: {result.median_seconds:.3f} seconds")
+            print(
+                "Median throughput: "
+                f"{result.median_images_per_second:.1f} images/second"
+            )
+            print(f"Peak Python memory: {_format_bytes(result.peak_memory_bytes)}")
+        return 0
     if arguments.command == "clusters":
         store = PeopleStore(arguments.database)
         try:
@@ -286,7 +327,13 @@ def main(argv: list[str] | None = None) -> int:
                 match_threshold=arguments.match_threshold,
                 content_engine=OpenCvTextGraphicEngine(arguments.text_model),
             )
-        except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError, RuntimeError) as error:
+        except (
+            FileNotFoundError,
+            NotADirectoryError,
+            PermissionError,
+            ValueError,
+            RuntimeError,
+        ) as error:
             print(f"Error: {error}")
             return 2
         data = _cleanup_dict(summary)
@@ -304,6 +351,11 @@ def main(argv: list[str] | None = None) -> int:
             )
             print(f"Newly analysed images: {summary.analysed_images}")
             print(f"Cached images: {summary.cached_images}")
+            print(f"Backend: {summary.backend_id}")
+            if summary.performance is not None:
+                print(
+                    f"Measured pipeline time: {summary.performance.total_seconds:.3f} seconds"
+                )
             print("No files were moved or deleted.")
         return 0
     if arguments.command == "deletion-plan":
@@ -359,7 +411,13 @@ def main(argv: list[str] | None = None) -> int:
                 engine,
                 similarity_threshold=arguments.similarity_threshold,
             )
-        except (FileNotFoundError, NotADirectoryError, PermissionError, ValueError, RuntimeError) as error:
+        except (
+            FileNotFoundError,
+            NotADirectoryError,
+            PermissionError,
+            ValueError,
+            RuntimeError,
+        ) as error:
             print(f"Error: {error}")
             return 2
 

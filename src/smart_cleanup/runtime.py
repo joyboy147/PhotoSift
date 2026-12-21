@@ -11,12 +11,15 @@ class RuntimeProfile:
     processor: str
     logical_cpus: int
     inference_workers: int
+    scan_workers: int
+    max_in_flight_files: int
     max_inference_edge: int
     execution_device: str
     opencv_version: str | None
     numpy_version: str | None
+    available_backends: tuple[str, ...]
 
-    def as_dict(self) -> dict[str, str | int | None]:
+    def as_dict(self) -> dict[str, object]:
         return asdict(self)
 
 
@@ -35,13 +38,22 @@ def recommended_profile() -> RuntimeProfile:
     """
     logical_cpus = os.cpu_count() or 1
     workers = max(1, min(4, logical_cpus // 2))
+    scan_workers = max(1, min(8, logical_cpus // 2))
+    from smart_cleanup.backends import available_backends
+
+    backends = tuple(
+        item.backend_id for item in available_backends() if item.available
+    )
     return RuntimeProfile(
         processor=platform.processor() or platform.machine() or "unknown",
         logical_cpus=logical_cpus,
         inference_workers=workers,
+        scan_workers=scan_workers,
+        max_in_flight_files=max(2, scan_workers * 2),
         max_inference_edge=1280,
         execution_device="cpu",
         opencv_version=_package_version("opencv-python-headless"),
         numpy_version=_package_version("numpy"),
+        available_backends=backends,
     )
 

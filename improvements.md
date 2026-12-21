@@ -231,6 +231,19 @@ Record:
 Benchmarks must not be committed with real family photos, face embeddings, local
 database contents, or absolute machine-specific paths.
 
+### Phase 1 validation baseline
+
+The bounded scanner was validated locally with generated 64×48 PNG fixtures on
+December 21, 2026. These figures measure discovery, validation, and hashing only;
+they are not a promise for real photos or model inference:
+
+| Synthetic images | Workers / in-flight | Elapsed | Peak Python memory |
+| ---: | ---: | ---: | ---: |
+| 1,000 | 4 / 8 | 1.19 s median over 2 runs | 12.7 MB |
+| 10,000 | 4 / 8 | 8.44 s | 20.8 MB |
+
+The temporary fixtures were deleted automatically after each run.
+
 ## Acceptance criteria
 
 A performance change is ready only when:
@@ -248,27 +261,28 @@ A performance change is ready only when:
 
 ## Phased roadmap
 
-### Phase 1: Measure and establish baselines
+### Phase 1: Measure and establish baselines — completed
 
-- Add local per-stage timers and a benchmark command.
-- Benchmark small and large synthetic collections.
-- Identify whether storage, decoding, inference, or database writes dominate.
-- Add memory and cancellation regression tests.
+- Added local per-stage timers to cleanup summaries and CLI JSON output.
+- Added `photosift benchmark` plus a temporary synthetic-data benchmark helper.
+- Reports throughput, per-stage time, and peak Python memory locally.
+- Added bounded-memory, timing, cancellation, and resume regression tests.
 
-### Phase 2: Optimize the CPU pipeline
+### Phase 2: Optimize the CPU pipeline — completed
 
-- Stream file discovery and results.
-- Add bounded workers for hashing and decoding.
-- Introduce a single batched SQLite writer.
-- Reuse decoded/resized images within a run.
-- Add pause, resume, and reliable cancellation.
+- Streams discovery into a bounded executor instead of retaining every path.
+- Uses conservative bounded workers for validation and hashing.
+- Persists scan records through one batched SQLite transaction.
+- Decodes once per cleanup image for lighting, face, and content analysis when
+  using the OpenCV CPU backend.
+- Supports cooperative pause, resume, cancellation, and cached inference resume.
 
-### Phase 3: Add backend abstraction
+### Phase 3: Add backend abstraction — completed
 
-- Separate preprocessing, inference, and postprocessing interfaces.
-- Keep the current CPU implementation as the reference backend.
-- Add backend capability detection and diagnostics.
-- Test numerical compatibility and cache-key behavior.
+- Added an analysis-backend contract separating decode and model operations.
+- Kept OpenCV CPU as the reference and default backend.
+- Added capability detection to `photosift doctor` without claiming GPU support.
+- Added compatibility, capability, and backend cache-key tests.
 
 ### Phase 4: Prototype optional GPU inference
 

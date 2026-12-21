@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
@@ -100,6 +102,43 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(updates[0].stage, "Discovering images")
         self.assertEqual(updates[-1].completed, 1)
         self.assertEqual(updates[-1].total, 2)
+
+    def test_parallel_scan_is_bounded_and_streams_before_total_is_known(self) -> None:
+        for index in range(8):
+            self._image(f"image-{index}.png", color="blue")
+        from smart_cleanup import scanner
+
+        original = scanner.inspect_image
+        lock = threading.Lock()
+        active = 0
+        maximum_active = 0
+
+        def tracked(*args: object) -> object:
+            nonlocal active, maximum_active
+            with lock:
+                active += 1
+                maximum_active = max(maximum_active, active)
+            try:
+                time.sleep(0.01)
+                return original(*args)  # type: ignore[arg-type]
+            finally:
+                with lock:
+                    active -= 1
+
+        updates = []
+        with patch("smart_cleanup.scanner.inspect_image", side_effect=tracked):
+            result = scan_folder(
+                self.root,
+                workers=2,
+                max_in_flight=3,
+                progress=updates.append,
+            )
+
+        self.assertEqual(len(result.images), 8)
+        self.assertLessEqual(maximum_active, 2)
+        scan_updates = [item for item in updates if item.completed]
+        self.assertTrue(any(item.total is None for item in scan_updates[:-1]))
+        self.assertEqual(scan_updates[-1].total, 8)
 
 
 if __name__ == "__main__":

@@ -1,8 +1,15 @@
 from __future__ import annotations
 
+import threading
+import time
 import unittest
 
-from smart_cleanup.progress import ProgressEstimator, ProgressUpdate, format_duration
+from smart_cleanup.progress import (
+    PauseController,
+    ProgressEstimator,
+    ProgressUpdate,
+    format_duration,
+)
 
 
 class FakeClock:
@@ -61,6 +68,23 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(format_duration(14.4), "about 14 sec")
         self.assertEqual(format_duration(125), "about 2 min 05 sec")
         self.assertEqual(format_duration(3720), "about 1 hr 02 min")
+
+    def test_pause_controller_blocks_until_resumed(self) -> None:
+        controller = PauseController()
+        controller.pause()
+        completed = threading.Event()
+
+        def wait() -> None:
+            controller.wait_if_paused()
+            completed.set()
+
+        worker = threading.Thread(target=wait)
+        worker.start()
+        time.sleep(0.03)
+        self.assertFalse(completed.is_set())
+        controller.resume()
+        worker.join(timeout=1.0)
+        self.assertTrue(completed.is_set())
 
 
 if __name__ == "__main__":
