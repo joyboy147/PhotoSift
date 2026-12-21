@@ -32,8 +32,8 @@ recommendation, and leaves the final decision to you.
   Review, or Delete.
 - **Safety before cleanup totals** — exact duplicates retain at least one copy,
   file hashes are rechecked, and deletion uses the operating-system recycle bin.
-- **Runs on ordinary computers** — CPU-only inference is supported; a dedicated
-  GPU is not required.
+- **Runs on ordinary computers** — CPU-only inference is supported; compatible
+  OpenCV CUDA builds can optionally accelerate local model inference.
 - **Useful beyond WhatsApp** — select any folder containing JPEG, PNG, or WebP
   images, including nested folders.
 
@@ -78,6 +78,7 @@ recycle bin. Copy mode is recommended for the first run.
 | Deletion | Rebuilds an audit, rechecks hashes, and uses the OS recycle bin |
 | Persistence | Stores local derived data and decisions in SQLite, never image bytes |
 | Interface | Provides themes, keyboard shortcuts, responsive progress, ETA, and safe cancellation |
+| Performance | Offers Automatic, CPU, and GPU modes with honest capability checks and safe fallback |
 | CLI | Supports scanning, enrollment, cleanup, diagnostics, and deletion-plan previews |
 
 ## Installation
@@ -145,6 +146,28 @@ During analysis and folder organization, PhotoSift shows the current stage,
 completed files and bytes, processing speed, an approximate remaining time, and
 per-operation outcomes. Long operations can be paused, resumed, or cancelled
 safely between files.
+
+### CPU and GPU modes
+
+Open **Settings → Performance** to choose:
+
+- **Automatic (recommended):** uses a compatible local GPU when PhotoSift can
+  initialize one, otherwise uses CPU. If GPU inference fails during cleanup,
+  the current operation retries locally on CPU.
+- **CPU:** works with the normal Windows and Linux release packages.
+- **GPU:** requires an NVIDIA GPU, a working driver, and an OpenCV build compiled
+  with CUDA DNN support. PhotoSift refuses this mode with an actionable message
+  when those requirements are not met.
+
+The standard release remains CPU-compatible. The `opencv-python-headless`
+package from PyPI does not include CUDA, so GPU users currently need a compatible
+custom OpenCV build. DirectML was evaluated for Windows but is not shipped yet:
+its preprocessing and output parity must be verified before it can safely
+replace the reference pipeline. CPU and GPU processing are both fully local.
+
+Run `uv run photosift doctor` to see which backends this installation can use.
+For NVIDIA problems, first confirm `nvidia-smi` works, then confirm OpenCV's build
+information reports `NVIDIA CUDA: YES`. Selecting CPU is the supported fallback.
 
 Useful shortcuts:
 

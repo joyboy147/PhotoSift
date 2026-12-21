@@ -6,7 +6,15 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.backends import OpenCvCpuBackend, available_backends
+from smart_cleanup.backends import (
+    AutomaticFallbackBackend,
+    BackendCapabilities,
+    BackendUnavailableError,
+    OpenCvCpuBackend,
+    available_backends,
+    recommended_batch_policy,
+    select_backend,
+)
 from smart_cleanup.content import ContentSignals
 from smart_cleanup.faces import FaceObservation
 
@@ -55,6 +63,41 @@ class BackendTests(unittest.TestCase):
         capabilities = {item.backend_id: item for item in available_backends()}
         self.assertIn("opencv-cpu", capabilities)
         self.assertTrue(capabilities["opencv-cpu"].available)
+
+    def test_cpu_mode_is_always_selectable(self) -> None:
+        self.assertEqual(select_backend("cpu").backend_id, "opencv-cpu")
+
+    def test_gpu_mode_never_silently_claims_cpu(self) -> None:
+        gpu = [item for item in available_backends() if item.device == "gpu"]
+        if any(item.available for item in gpu):
+            self.assertEqual(select_backend("gpu").device, "gpu")
+        else:
+            with self.assertRaises(BackendUnavailableError):
+                select_backend("gpu")
+
+    def test_vram_policy_stays_bounded(self) -> None:
+        self.assertEqual(recommended_batch_policy(None).max_batch_size, 1)
+        self.assertEqual(recommended_batch_policy(3_000).max_batch_size, 2)
+        self.assertEqual(recommended_batch_policy(6_000).max_batch_size, 4)
+        self.assertEqual(recommended_batch_policy(12_000).max_batch_size, 8)
+
+    def test_automatic_backend_falls_back_once(self) -> None:
+        class FailingBackend(OpenCvCpuBackend):
+            @property
+            def capabilities(self) -> BackendCapabilities:
+                return BackendCapabilities("test-gpu", "Test GPU", "gpu", True, False)
+
+            def analyse_faces(self, image_path, decoded_image):
+                raise RuntimeError("simulated device loss")
+
+        primary = FailingBackend(FakeFaceEngine())
+        fallback = OpenCvCpuBackend(FakeFaceEngine())
+        backend = AutomaticFallbackBackend(primary, fallback)
+        result = backend.analyse_faces(Path("unused"), object())
+
+        self.assertEqual(result, FakeFaceEngine().analyse(Path("unused")))
+        self.assertEqual(backend.capabilities.device, "cpu")
+        self.assertIn("continued on CPU", backend.fallback_reason)
 
 
 if __name__ == "__main__":

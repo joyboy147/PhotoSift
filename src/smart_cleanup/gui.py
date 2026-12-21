@@ -13,6 +13,13 @@ from typing import Any
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
 from smart_cleanup.cleanup import CleanupSummary, ImageRecommendation, analyse_cleanup_folder
+from smart_cleanup.backends import (
+    AutomaticFallbackBackend,
+    BackendUnavailableError,
+    OpenCvCpuBackend,
+    OpenCvCudaBackend,
+    select_backend,
+)
 from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
 from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
@@ -155,6 +162,7 @@ class PhotoSiftApp:
         self.face_threshold_var = tk.DoubleVar(value=0.92)
         self.min_face_size_var = tk.IntVar(value=16)
         self.theme_var = tk.StringVar(value=label_for(DARK))
+        self.execution_mode_var = tk.StringVar(value="Automatic")
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
         self._progress_queue: queue.Queue[ProgressUpdate] = queue.Queue()
         self._busy = False
@@ -169,6 +177,7 @@ class PhotoSiftApp:
         self._progress_count_var = tk.StringVar()
         self._progress_detail_var = tk.StringVar()
         self._progress_eta_var = tk.StringVar()
+        self._progress_backend_var = tk.StringVar(value="Active backend: CPU")
         self._progress_indeterminate = False
         self._cluster_items: dict[str, SavedCluster] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
@@ -778,7 +787,7 @@ class PhotoSiftApp:
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
         dialog.title("PhotoSift settings")
-        dialog.geometry("680x440")
+        dialog.geometry("720x540")
         dialog.transient(self.root)
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=16)
@@ -797,6 +806,27 @@ class PhotoSiftApp:
         )
         self.theme_box.grid(row=0, column=1, sticky="w", padx=10)
         self.theme_box.bind("<<ComboboxSelected>>", self._change_theme)
+
+        performance = ttk.LabelFrame(frame, text="Performance", padding=10)
+        performance.pack(fill="x", pady=(12, 0))
+        ttk.Label(performance, text="Processing mode").grid(row=0, column=0, sticky="w")
+        ttk.Combobox(
+            performance,
+            textvariable=self.execution_mode_var,
+            values=("Automatic", "CPU", "GPU"),
+            state="readonly",
+            width=18,
+        ).grid(row=0, column=1, sticky="w", padx=10)
+        ttk.Label(
+            performance,
+            text=(
+                "Automatic uses a compatible local GPU when available and safely falls "
+                "back to CPU. GPU mode reports an error if acceleration is unavailable."
+            ),
+            style="Status.TLabel",
+            wraplength=620,
+            justify="left",
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
         data = ttk.LabelFrame(frame, text="Data and privacy", padding=10)
         data.pack(fill="x", pady=(12, 0))
@@ -869,14 +899,58 @@ class PhotoSiftApp:
             raise ValueError("minimum face size must be between 10 and 200 pixels")
         return threshold, min_size
 
-    @staticmethod
-    def _face_engine(threshold: float, min_size: int) -> OpenCvFaceEngine:
+    def _execution_mode(self) -> str:
+        return self.execution_mode_var.get().strip().lower()
+
+    def _face_engine(self, threshold: float, min_size: int) -> OpenCvFaceEngine:
+        capability = select_backend(self._execution_mode())
+        accelerated = capability.backend_id == "opencv-cuda"
+        kwargs: dict[str, object] = {"runtime_label": capability.backend_id}
+        if accelerated:
+            import cv2
+            kwargs.update(
+                dnn_backend=cv2.dnn.DNN_BACKEND_CUDA,
+                dnn_target=cv2.dnn.DNN_TARGET_CUDA,
+            )
         return OpenCvFaceEngine(
             DEFAULT_DETECTOR_MODEL,
             DEFAULT_RECOGNIZER_MODEL,
             detection_threshold=threshold,
             min_face_size=min_size,
+            **kwargs,
         )
+
+    def _cleanup_backend(self, threshold: float, min_size: int):
+        capability = select_backend(self._execution_mode())
+        if capability.backend_id == "opencv-cuda":
+            import cv2
+            runtime = dict(
+                dnn_backend=cv2.dnn.DNN_BACKEND_CUDA,
+                dnn_target=cv2.dnn.DNN_TARGET_CUDA,
+                runtime_label="opencv-cuda",
+            )
+            face = OpenCvFaceEngine(
+                DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL,
+                detection_threshold=threshold, min_face_size=min_size, **runtime,
+            )
+            content = OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL, **runtime)
+            primary = OpenCvCudaBackend(face, content)
+            if self._execution_mode() == "automatic":
+                cpu_face = OpenCvFaceEngine(
+                    DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL,
+                    detection_threshold=threshold, min_face_size=min_size,
+                )
+                fallback = OpenCvCpuBackend(
+                    cpu_face, OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL)
+                )
+                return face, content, AutomaticFallbackBackend(primary, fallback)
+            return face, content, primary
+        face = OpenCvFaceEngine(
+            DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL,
+            detection_threshold=threshold, min_face_size=min_size,
+        )
+        content = OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL)
+        return face, content, OpenCvCpuBackend(face, content)
 
     def _start_enrollment(self) -> None:
         folder = self.reference_var.get().strip()
@@ -886,13 +960,18 @@ class PhotoSiftApp:
         database = self.database_var.get().strip()
         try:
             threshold, min_size = self._face_settings()
-        except ValueError as error:
+        except (ValueError, BackendUnavailableError) as error:
             messagebox.showwarning("Invalid face settings", str(error))
+            return
+        try:
+            face_engine = self._face_engine(threshold, min_size)
+        except (BackendUnavailableError, RuntimeError) as error:
+            messagebox.showerror("Processing mode unavailable", str(error))
             return
         self.cluster_status_var.set("Analyzing reference faces...")
         self._run_background(
             lambda: enroll_reference_folder(
-                folder, database, self._face_engine(threshold, min_size)
+                folder, database, face_engine
             ),
             self._enrollment_finished,
         )
@@ -1031,13 +1110,20 @@ class PhotoSiftApp:
         except ValueError as error:
             messagebox.showwarning("Invalid face settings", str(error))
             return
+        try:
+            face_engine, content_engine, backend = self._cleanup_backend(threshold, min_size)
+        except (BackendUnavailableError, RuntimeError) as error:
+            messagebox.showerror("Processing mode unavailable", str(error))
+            return
+        self._progress_backend_var.set(f"Active backend: {backend.capabilities.label}")
         self.cleanup_status_var.set("Matching cleanup images against protected people...")
         self._run_with_progress(
             lambda progress, cancel_event, pause_controller: analyse_cleanup_folder(
                 folder,
                 database,
-                self._face_engine(threshold, min_size),
-                content_engine=OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL),
+                face_engine,
+                content_engine=content_engine,
+                backend=backend,
                 progress=progress,
                 cancel_event=cancel_event,
                 pause_controller=pause_controller,
@@ -1061,7 +1147,7 @@ class PhotoSiftApp:
             f"Important {summary.count('important')} · Review {summary.count('review')} · "
             f"Suggested {summary.count('suggested_for_deletion')} "
             f"({format_bytes(summary.suggested_deletion_bytes)}) · "
-            f"Cached {summary.cached_images}"
+            f"Cached {summary.cached_images} · Backend {summary.backend_id}"
         )
         self._render_cleanup()
         self._update_decision_summary()
@@ -1619,7 +1705,7 @@ class PhotoSiftApp:
         ).pack(anchor="w", pady=(5, 0))
         ttk.Label(
             frame,
-            text="Processing locally on CPU",
+            textvariable=self._progress_backend_var,
             style="Status.TLabel",
         ).pack(anchor="w", pady=(5, 0))
 

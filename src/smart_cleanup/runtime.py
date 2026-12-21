@@ -51,7 +51,11 @@ def recommended_profile() -> RuntimeProfile:
         scan_workers=scan_workers,
         max_in_flight_files=max(2, scan_workers * 2),
         max_inference_edge=1280,
-        execution_device="cpu",
+        execution_device=(
+            "gpu"
+            if any(item.device == "gpu" and item.available for item in available_backends())
+            else "cpu"
+        ),
         opencv_version=_package_version("opencv-python-headless"),
         numpy_version=_package_version("numpy"),
         available_backends=backends,

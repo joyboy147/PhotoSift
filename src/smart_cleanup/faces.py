@@ -91,6 +91,9 @@ class OpenCvFaceEngine:
         nms_threshold: float = 0.25,
         min_face_size: int = 16,
         low_light_detection_threshold: float | None = LOW_LIGHT_DETECTION_THRESHOLD,
+        dnn_backend: int | None = None,
+        dnn_target: int | None = None,
+        runtime_label: str = "cpu",
     ) -> None:
         if max_inference_edge < 320:
             raise ValueError("max_inference_edge must be at least 320")
@@ -120,6 +123,7 @@ class OpenCvFaceEngine:
             if low_light_detection_threshold is None
             else min(detection_threshold, low_light_detection_threshold)
         )
+        self._runtime_label = runtime_label
         self._model_key = self._build_model_key(
             max_inference_edge, detection_threshold, nms_threshold, min_face_size
         )
@@ -134,17 +138,20 @@ class OpenCvFaceEngine:
                 "opencv-yunet-sface:" + hashlib.sha256(settings.encode()).hexdigest()
             )
         self._min_face_size = min_face_size
-        self._detector = cv2.FaceDetectorYN_create(
+        detector_args = [
             str(self.detector_model),
             "",
             (320, 320),
             detection_threshold,
             nms_threshold,
             5000,
-        )
-        self._recognizer = cv2.FaceRecognizerSF_create(
-            str(self.recognizer_model), ""
-        )
+        ]
+        recognizer_args = [str(self.recognizer_model), ""]
+        if dnn_backend is not None and dnn_target is not None:
+            detector_args.extend((dnn_backend, dnn_target))
+            recognizer_args.extend((dnn_backend, dnn_target))
+        self._detector = cv2.FaceDetectorYN_create(*detector_args)
+        self._recognizer = cv2.FaceRecognizerSF_create(*recognizer_args)
 
     def _build_model_key(
         self,
@@ -164,6 +171,7 @@ class OpenCvFaceEngine:
                 f"nms={nms_threshold};min={min_face_size}"
             ).encode()
         )
+        digest.update(f"runtime={self._runtime_label}".encode())
         return f"opencv-yunet-sface:{digest.hexdigest()}"
 
     @property

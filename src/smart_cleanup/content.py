@@ -35,6 +35,9 @@ class OpenCvTextGraphicEngine:
         input_size: int = 736,
         binary_threshold: float = 0.3,
         polygon_threshold: float = 0.5,
+        dnn_backend: int | None = None,
+        dnn_target: int | None = None,
+        runtime_label: str = "cpu",
     ) -> None:
         self.model_path = Path(model_path).expanduser().resolve()
         if not self.model_path.is_file():
@@ -48,6 +51,9 @@ class OpenCvTextGraphicEngine:
         self._np = np
         self._input_size = input_size
         network = cv2.dnn.readNet(str(self.model_path))
+        if dnn_backend is not None and dnn_target is not None:
+            network.setPreferableBackend(dnn_backend)
+            network.setPreferableTarget(dnn_target)
         self._model = cv2.dnn_TextDetectionModel_DB(network)
         self._model.setBinaryThreshold(binary_threshold)
         self._model.setPolygonThreshold(polygon_threshold)
@@ -60,7 +66,10 @@ class OpenCvTextGraphicEngine:
         )
         digest = hashlib.sha256(self.model_path.read_bytes())
         digest.update(
-            f"size={input_size};binary={binary_threshold};polygon={polygon_threshold}".encode()
+            (
+                f"size={input_size};binary={binary_threshold};"
+                f"polygon={polygon_threshold};runtime={runtime_label}"
+            ).encode()
         )
         self._model_key = f"opencv-ppocr-text:{digest.hexdigest()}"
 

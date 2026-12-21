@@ -259,6 +259,33 @@ A performance change is ready only when:
 - no image or derived private data leaves the computer;
 - deletion-plan rebuilding and per-file hash revalidation remain unchanged.
 
+## Phase 4 implementation status (December 21, 2026)
+
+- Added a real OpenCV DNN CUDA path for YuNet, SFace, and PP-OCR. It is exposed
+  only when OpenCV reports a CUDA-enabled build and a working CUDA device.
+- Added conservative VRAM-aware batch/queue bounds (1/2/4/8). The current
+  OpenCV YuNet/SFace interfaces still accept one image at a time, so PhotoSift
+  does not claim tensor batching that the models cannot perform safely.
+- Added automatic in-run fallback from CUDA inference to the CPU reference
+  backend with separate cache identities.
+- Evaluated DirectML packaging. It remains unavailable in this release because
+  an equivalent lower-level ONNX preprocessing/postprocessing adapter has not
+  yet passed classification-parity tests.
+- The development machine had no working NVIDIA driver and used a non-CUDA
+  OpenCV build. Consequently GPU throughput/VRAM figures could not be measured;
+  capability diagnostics report this explicitly rather than publishing
+  fabricated performance results.
+
+## Phase 5 implementation status (December 21, 2026)
+
+- Added Automatic (recommended), CPU, and GPU choices under Settings.
+- The progress dialog reports the backend actually selected.
+- Standard Windows/Linux packages remain CPU-compatible and do not acquire a
+  mandatory GPU runtime dependency.
+- Added setup, driver, capability, privacy, and fallback guidance to the README.
+- GPU mode fails early with an actionable explanation when acceleration is not
+  supported; Automatic continues on CPU.
+
 ## Phased roadmap
 
 ### Phase 1: Measure and establish baselines — completed
