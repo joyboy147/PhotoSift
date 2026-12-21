@@ -65,12 +65,13 @@ class OpenCvTextGraphicEngine:
             1.0 / 255.0 / np.array([0.229, 0.224, 0.225])
         )
         digest = hashlib.sha256(self.model_path.read_bytes())
-        digest.update(
-            (
-                f"size={input_size};binary={binary_threshold};"
-                f"polygon={polygon_threshold};runtime={runtime_label}"
-            ).encode()
+        settings = (
+            f"size={input_size};binary={binary_threshold};"
+            f"polygon={polygon_threshold}"
         )
+        if runtime_label not in {"cpu", "opencv-cpu"}:
+            settings += f";runtime={runtime_label}"
+        digest.update(settings.encode())
         self._model_key = f"opencv-ppocr-text:{digest.hexdigest()}"
 
     @property

@@ -113,6 +113,11 @@ class OpenCvCpuBackend:
         return self.face_engine.model_key
 
     @property
+    def compatible_face_model_keys(self) -> tuple[str, ...]:
+        keys = getattr(self.face_engine, "compatible_model_keys", None)
+        return tuple(keys) if keys is not None else (self.face_model_key,)
+
+    @property
     def content_model_key(self) -> str | None:
         return None if self.content_engine is None else self.content_engine.model_key
 
@@ -195,6 +200,15 @@ class AutomaticFallbackBackend:
     @property
     def face_model_key(self) -> str:
         return self._face_model_key
+
+    @property
+    def compatible_face_model_keys(self) -> tuple[str, ...]:
+        keys: list[str] = []
+        for backend in (self._active, self._fallback):
+            keys.extend(
+                getattr(backend, "compatible_face_model_keys", (backend.face_model_key,))
+            )
+        return tuple(dict.fromkeys(keys))
 
     @property
     def content_model_key(self) -> str | None:

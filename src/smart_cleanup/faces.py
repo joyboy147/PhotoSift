@@ -127,6 +127,18 @@ class OpenCvFaceEngine:
         self._model_key = self._build_model_key(
             max_inference_edge, detection_threshold, nms_threshold, min_face_size
         )
+        compatible_keys = [self._model_key]
+        if runtime_label in {"cpu", "opencv-cpu"}:
+            compatible_keys.extend(
+                self._build_model_key(
+                    max_inference_edge,
+                    detection_threshold,
+                    nms_threshold,
+                    min_face_size,
+                    forced_runtime_tag=alias,
+                )
+                for alias in ("cpu", "opencv-cpu")
+            )
         if self._low_light_threshold is not None:
             # New detection behaviour must not reuse previously cached results.
             settings = (
@@ -137,6 +149,18 @@ class OpenCvFaceEngine:
             self._model_key = (
                 "opencv-yunet-sface:" + hashlib.sha256(settings.encode()).hexdigest()
             )
+            compatible_keys = [
+                "opencv-yunet-sface:"
+                + hashlib.sha256(
+                    (
+                        f"{key};low={self._low_light_threshold};"
+                        f"luma={LOW_LIGHT_MEDIAN_LUMA};target={LOW_LIGHT_TARGET_MEDIAN};"
+                        f"gamma={LOW_LIGHT_MIN_GAMMA}"
+                    ).encode()
+                ).hexdigest()
+                for key in compatible_keys
+            ]
+        self._compatible_model_keys = tuple(dict.fromkeys(compatible_keys))
         self._min_face_size = min_face_size
         detector_args = [
             str(self.detector_model),
@@ -159,6 +183,7 @@ class OpenCvFaceEngine:
         detection_threshold: float,
         nms_threshold: float,
         min_face_size: int,
+        forced_runtime_tag: str | None = None,
     ) -> str:
         digest = hashlib.sha256()
         for path in (self.detector_model, self.recognizer_model):
@@ -171,12 +196,24 @@ class OpenCvFaceEngine:
                 f"nms={nms_threshold};min={min_face_size}"
             ).encode()
         )
-        digest.update(f"runtime={self._runtime_label}".encode())
+        # Preserve the historical CPU key so existing protected-person
+        # embeddings remain usable after execution-mode support is installed.
+        # Accelerated results keep a distinct key because small numerical
+        # differences between DNN backends must never be mixed silently.
+        runtime_tag = forced_runtime_tag
+        if runtime_tag is None and self._runtime_label not in {"cpu", "opencv-cpu"}:
+            runtime_tag = self._runtime_label
+        if runtime_tag is not None:
+            digest.update(f"runtime={runtime_tag}".encode())
         return f"opencv-yunet-sface:{digest.hexdigest()}"
 
     @property
     def model_key(self) -> str:
         return self._model_key
+
+    @property
+    def compatible_model_keys(self) -> tuple[str, ...]:
+        return self._compatible_model_keys
 
     def analyse(self, image_path: str | Path) -> tuple[FaceObservation, ...]:
         image = decode_opencv_image(self._cv2, self._np, image_path)

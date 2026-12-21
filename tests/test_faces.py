@@ -3,9 +3,32 @@ from __future__ import annotations
 import unittest
 
 from smart_cleanup.faces import OpenCvFaceEngine, best_protected_match, cosine_similarity
+from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 
 
 class FaceMatchingTests(unittest.TestCase):
+    @unittest.skipUnless(
+        DEFAULT_DETECTOR_MODEL.is_file() and DEFAULT_RECOGNIZER_MODEL.is_file(),
+        "local face models unavailable",
+    )
+    def test_cpu_runtime_preserves_existing_model_cache_identity(self) -> None:
+        historical = OpenCvFaceEngine(DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL)
+        selected_cpu = OpenCvFaceEngine(
+            DEFAULT_DETECTOR_MODEL,
+            DEFAULT_RECOGNIZER_MODEL,
+            runtime_label="opencv-cpu",
+        )
+        accelerated = OpenCvFaceEngine(
+            DEFAULT_DETECTOR_MODEL,
+            DEFAULT_RECOGNIZER_MODEL,
+            runtime_label="opencv-cuda",
+        )
+
+        self.assertEqual(historical.model_key, selected_cpu.model_key)
+        self.assertIn(historical.model_key, selected_cpu.compatible_model_keys)
+        self.assertGreaterEqual(len(selected_cpu.compatible_model_keys), 2)
+        self.assertNotEqual(historical.model_key, accelerated.model_key)
+
     def test_cosine_similarity(self) -> None:
         self.assertAlmostEqual(cosine_similarity((1.0, 0.0), (1.0, 0.0)), 1.0)
         self.assertAlmostEqual(cosine_similarity((1.0, 0.0), (0.0, 1.0)), 0.0)

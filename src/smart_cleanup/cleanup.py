@@ -148,9 +148,16 @@ def analyse_cleanup_folder(
         lighting_analyser,
     )
     recorder = performance_recorder or PerformanceRecorder()
-    protected = PeopleStore(database_path).load_protected_embeddings(
-        active_backend.face_model_key
+    protected: dict[str, list[tuple[float, ...]]] = {}
+    compatible_keys = getattr(
+        active_backend,
+        "compatible_face_model_keys",
+        (active_backend.face_model_key,),
     )
+    people = PeopleStore(database_path)
+    for model_key in compatible_keys:
+        for person_id, embeddings in people.load_protected_embeddings(model_key).items():
+            protected.setdefault(person_id, []).extend(embeddings)
     if not protected:
         raise ValueError("no protected people exist; confirm reference clusters first")
 
