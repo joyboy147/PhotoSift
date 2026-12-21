@@ -77,7 +77,7 @@ recycle bin. Copy mode is recommended for the first run.
 | Organization | Copies or moves files into per-folder or root-level review buckets |
 | Deletion | Rebuilds an audit, rechecks hashes, and uses the OS recycle bin |
 | Persistence | Stores local derived data and decisions in SQLite, never image bytes |
-| Interface | Provides dark/light themes and essential keyboard shortcuts |
+| Interface | Provides themes, keyboard shortcuts, responsive progress, ETA, and safe cancellation |
 | CLI | Supports scanning, enrollment, cleanup, diagnostics, and deletion-plan previews |
 
 ## Installation
@@ -140,6 +140,10 @@ Then follow the three tabs:
    override the recommendations.
 3. **Organize:** copy into review buckets first, or inspect a deletion plan when
    you are ready.
+
+During analysis and folder organization, PhotoSift shows the current stage,
+completed files and bytes, processing speed, an approximate remaining time, and
+per-operation outcomes. Long operations can be cancelled safely between files.
 
 Useful shortcuts:
 

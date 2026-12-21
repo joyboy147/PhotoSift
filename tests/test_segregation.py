@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -154,6 +155,40 @@ class SegregationTests(unittest.TestCase):
                 _copy_verified(source, destination, item.image.content_hash)
 
             self.assertEqual(destination.read_bytes(), original)
+
+    def test_reports_progress_and_cancels_safely_between_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            items = []
+            for index in range(3):
+                path = root / f"photo-{index}.png"
+                Image.new("RGB", (20, 20), "green").save(path)
+                items.append(recommendation(path, root, "important"))
+            cancel_event = threading.Event()
+            updates = []
+
+            def progress(update: object) -> None:
+                updates.append(update)
+                if (
+                    getattr(update, "stage", "") == "Organizing files"
+                    and getattr(update, "completed", 0) == 1
+                ):
+                    cancel_event.set()
+
+            result = segregate_recommendations(
+                root,
+                tuple(items),
+                {},
+                progress=progress,
+                cancel_event=cancel_event,
+            )
+
+            self.assertTrue(result.cancelled)
+            self.assertEqual(len(result.completed), 1)
+            self.assertEqual(updates[-1].stage, "Organization cancelled")
+            self.assertEqual(updates[-1].completed, 1)
+            self.assertTrue((root / "safe" / "photo-0.png").exists())
+            self.assertFalse((root / "safe" / "photo-1.png").exists())
 
 
 if __name__ == "__main__":

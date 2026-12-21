@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from PIL import Image
 
 from smart_cleanup.duplicates import find_exact_duplicates
 from smart_cleanup.scanner import scan_folder
+from smart_cleanup.progress import OperationCancelled
 
 
 class ScannerTests(unittest.TestCase):
@@ -76,6 +78,28 @@ class ScannerTests(unittest.TestCase):
 
         self.assertEqual([item.path.name for item in cleanup.images], ["photo.png"])
         self.assertEqual(len(reference.images), 3)
+
+    def test_reports_progress_and_honours_cancellation_between_images(self) -> None:
+        self._image("one.png")
+        self._image("two.png")
+        cancel_event = threading.Event()
+        updates = []
+
+        def progress(update: object) -> None:
+            updates.append(update)
+            if getattr(update, "completed", 0) == 1:
+                cancel_event.set()
+
+        with self.assertRaises(OperationCancelled):
+            scan_folder(
+                self.root,
+                progress=progress,
+                cancel_event=cancel_event,
+            )
+
+        self.assertEqual(updates[0].stage, "Discovering images")
+        self.assertEqual(updates[-1].completed, 1)
+        self.assertEqual(updates[-1].total, 2)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import shutil
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
@@ -9,6 +10,7 @@ from smart_cleanup.buckets import BUCKET_NAMES as _BUCKET_NAMES, is_bucket_name
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.decisions import UserDecision
 from smart_cleanup.scanner import sha256_file
+from smart_cleanup.progress import ProgressCallback, ProgressUpdate
 
 
 SegregationMode = Literal["copy", "move"]
@@ -24,6 +26,7 @@ class SegregationResult:
     completed: tuple[tuple[Path, Path], ...]
     skipped: tuple[tuple[Path, str], ...]
     failed: tuple[tuple[Path, str], ...]
+    cancelled: bool = False
 
 
 def bucket_for(
@@ -110,6 +113,8 @@ def segregate_recommendations(
     *,
     mode: SegregationMode = "copy",
     layout: SegregationLayout = "nested",
+    progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> SegregationResult:
     if mode not in {"copy", "move"}:
         raise ValueError(f"unsupported segregation mode: {mode}")
@@ -122,15 +127,51 @@ def segregate_recommendations(
     completed: list[tuple[Path, Path]] = []
     skipped: list[tuple[Path, str]] = []
     failed: list[tuple[Path, str]] = []
-    for recommendation in recommendations:
+    total_bytes = sum(item.image.size_bytes for item in recommendations)
+    processed_bytes = 0
+    cancelled = False
+    if progress is not None:
+        progress(
+            ProgressUpdate(
+                stage="Preparing organized folders",
+                total=len(recommendations),
+                total_bytes=total_bytes,
+            )
+        )
+
+    def report_item(index: int, recommendation: ImageRecommendation) -> None:
+        nonlocal processed_bytes
+        processed_bytes += recommendation.image.size_bytes
+        if progress is None:
+            return
+        progress(
+            ProgressUpdate(
+                stage="Organizing files",
+                completed=index,
+                total=len(recommendations),
+                processed_bytes=processed_bytes,
+                total_bytes=total_bytes,
+                succeeded=len(completed),
+                skipped=len(skipped),
+                failed=len(failed),
+                detail=recommendation.image.path.name,
+            )
+        )
+
+    for index, recommendation in enumerate(recommendations, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            cancelled = True
+            break
         source = recommendation.image.path.resolve()
         try:
             relative = source.relative_to(root)
         except ValueError:
             failed.append((source, "file is outside the cleanup folder"))
+            report_item(index, recommendation)
             continue
         if any(is_bucket_name(part) for part in relative.parts[:-1]):
             skipped.append((source, "file is already inside a segregation folder"))
+            report_item(index, recommendation)
             continue
 
         bucket = bucket_for(recommendation, decisions.get(source))
@@ -152,6 +193,7 @@ def segregate_recommendations(
             )
             if destination is None:
                 skipped.append((source, skip_reason or "destination already exists"))
+                report_item(index, recommendation)
                 continue
             if mode == "copy":
                 _copy_verified(source, destination, recommendation.image.content_hash)
@@ -163,10 +205,26 @@ def segregate_recommendations(
             failed.append((source, str(error)))
         else:
             completed.append((source, destination))
+        report_item(index, recommendation)
 
-    return SegregationResult(
+    result = SegregationResult(
         mode=mode,
         completed=tuple(completed),
         skipped=tuple(skipped),
         failed=tuple(failed),
+        cancelled=cancelled,
     )
+    if progress is not None:
+        progress(
+            ProgressUpdate(
+                stage="Organization cancelled" if cancelled else "Organization complete",
+                completed=len(completed) + len(skipped) + len(failed),
+                total=len(recommendations),
+                processed_bytes=processed_bytes,
+                total_bytes=total_bytes,
+                succeeded=len(completed),
+                skipped=len(skipped),
+                failed=len(failed),
+            )
+        )
+    return result

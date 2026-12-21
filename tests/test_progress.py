@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import unittest
+
+from smart_cleanup.progress import ProgressEstimator, ProgressUpdate, format_duration
+
+
+class FakeClock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+class ProgressTests(unittest.TestCase):
+    def test_eta_waits_for_enough_samples_and_resets_between_stages(self) -> None:
+        clock = FakeClock()
+        estimator = ProgressEstimator(
+            clock=clock,
+            smoothing=0.5,
+            minimum_samples=3,
+            minimum_elapsed=0.0,
+        )
+
+        self.assertIsNone(
+            estimator.add_eta(ProgressUpdate("Analyzing", 0, 10)).eta_seconds
+        )
+        for completed in (1, 2):
+            clock.now += 1.0
+            self.assertIsNone(
+                estimator.add_eta(
+                    ProgressUpdate("Analyzing", completed, 10)
+                ).eta_seconds
+            )
+        clock.now += 1.0
+        update = estimator.add_eta(ProgressUpdate("Analyzing", 3, 10))
+        self.assertEqual(update.eta_seconds, 7.0)
+
+        clock.now += 1.0
+        reset = estimator.add_eta(ProgressUpdate("Saving", 0, 1))
+        self.assertIsNone(reset.eta_seconds)
+
+    def test_unknown_or_complete_work_has_no_eta(self) -> None:
+        clock = FakeClock()
+        estimator = ProgressEstimator(
+            clock=clock, minimum_samples=1, minimum_elapsed=0.0
+        )
+        estimator.add_eta(ProgressUpdate("Scanning", 0, None))
+        clock.now = 1.0
+        self.assertIsNone(
+            estimator.add_eta(ProgressUpdate("Scanning", 1, None)).eta_seconds
+        )
+        clock.now = 2.0
+        self.assertIsNone(
+            estimator.add_eta(ProgressUpdate("Scanning", 2, 2)).eta_seconds
+        )
+
+    def test_formats_estimated_durations(self) -> None:
+        self.assertEqual(format_duration(None), "Calculating…")
+        self.assertEqual(format_duration(14.4), "about 14 sec")
+        self.assertEqual(format_duration(125), "about 2 min 05 sec")
+        self.assertEqual(format_duration(3720), "about 1 hr 02 min")
+
+
+if __name__ == "__main__":
+    unittest.main()

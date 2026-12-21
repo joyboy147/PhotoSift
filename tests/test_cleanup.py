@@ -75,8 +75,14 @@ class CleanupTests(unittest.TestCase):
                 [enrollment.clusters[0].cluster_id], label="Protected family"
             )
             engine = ColorFaceEngine()
+            updates = []
 
-            summary = analyse_cleanup_folder(cleanup, database, engine)
+            summary = analyse_cleanup_folder(
+                cleanup,
+                database,
+                engine,
+                progress=updates.append,
+            )
 
             self.assertEqual(summary.count("important"), 1)
             self.assertEqual(summary.count("review"), 2)
@@ -101,6 +107,12 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(by_name["no-face.png"].category, "review")
             self.assertEqual(summary.analysed_images, 2)
             self.assertEqual(summary.cached_images, 2)
+            self.assertIn(
+                "Analyzing faces and content",
+                {update.stage for update in updates},
+            )
+            self.assertEqual(updates[-1].stage, "Analysis complete")
+            self.assertEqual(updates[-1].completed, 4)
 
             with connect_database(database) as connection:
                 persisted = connection.execute(

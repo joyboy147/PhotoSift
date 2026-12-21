@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from PIL import Image, UnidentifiedImageError
 
 from smart_cleanup.buckets import is_bucket_name
 from smart_cleanup.models import FolderRole, ImageRecord, ScanFailure, ScanResult
+from smart_cleanup.progress import OperationCancelled, ProgressCallback, ProgressUpdate
 
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
@@ -61,7 +63,13 @@ def inspect_image(path: Path, root: Path, role: FolderRole) -> ImageRecord:
     )
 
 
-def scan_folder(folder: str | Path, role: FolderRole = "cleanup") -> ScanResult:
+def scan_folder(
+    folder: str | Path,
+    role: FolderRole = "cleanup",
+    *,
+    progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+) -> ScanResult:
     root = Path(folder).expanduser().resolve()
     if not root.exists():
         raise FileNotFoundError(f"folder does not exist: {root}")
@@ -70,9 +78,21 @@ def scan_folder(folder: str | Path, role: FolderRole = "cleanup") -> ScanResult:
     if role not in {"reference", "cleanup"}:
         raise ValueError(f"unsupported folder role: {role}")
 
+    if progress is not None:
+        progress(ProgressUpdate(stage="Discovering images"))
+    candidates = list(_candidate_files(root, skip_buckets=role == "cleanup"))
+    total_bytes = 0
+    for path in candidates:
+        try:
+            total_bytes += path.stat().st_size
+        except OSError:
+            pass
     images: list[ImageRecord] = []
     failures: list[ScanFailure] = []
-    for path in _candidate_files(root, skip_buckets=role == "cleanup"):
+    processed_bytes = 0
+    for index, path in enumerate(candidates, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise OperationCancelled("Analysis cancelled safely between images.")
         try:
             images.append(inspect_image(path, root, role))
         except (
@@ -86,6 +106,23 @@ def scan_folder(folder: str | Path, role: FolderRole = "cleanup") -> ScanResult:
             failures.append(
                 ScanFailure(
                     path=path.resolve(), reason=str(error) or type(error).__name__
+                )
+            )
+        try:
+            processed_bytes += path.stat().st_size
+        except OSError:
+            pass
+        if progress is not None:
+            progress(
+                ProgressUpdate(
+                    stage="Scanning and hashing",
+                    completed=index,
+                    total=len(candidates),
+                    processed_bytes=processed_bytes,
+                    total_bytes=total_bytes,
+                    succeeded=len(images),
+                    failed=len(failures),
+                    detail=path.name,
                 )
             )
 

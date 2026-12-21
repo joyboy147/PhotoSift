@@ -16,6 +16,13 @@ from smart_cleanup.cleanup import CleanupSummary, ImageRecommendation, analyse_c
 from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
 from smart_cleanup.faces import OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore, SavedCluster
+from smart_cleanup.progress import (
+    OperationCancelled,
+    ProgressCallback,
+    ProgressEstimator,
+    ProgressUpdate,
+    format_duration,
+)
 from smart_cleanup.paths import (
     DEFAULT_APP_ICON,
     DEFAULT_DETECTOR_MODEL,
@@ -148,7 +155,18 @@ class PhotoSiftApp:
         self.min_face_size_var = tk.IntVar(value=16)
         self.theme_var = tk.StringVar(value=label_for(DARK))
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
+        self._progress_queue: queue.Queue[ProgressUpdate] = queue.Queue()
         self._busy = False
+        self._progress_dialog: tk.Toplevel | None = None
+        self._progress_bar: ttk.Progressbar | None = None
+        self._progress_cancel_button: ttk.Button | None = None
+        self._progress_cancel_event: threading.Event | None = None
+        self._progress_estimator: ProgressEstimator | None = None
+        self._progress_stage_var = tk.StringVar()
+        self._progress_count_var = tk.StringVar()
+        self._progress_detail_var = tk.StringVar()
+        self._progress_eta_var = tk.StringVar()
+        self._progress_indeterminate = False
         self._cluster_items: dict[str, SavedCluster] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
         self._duplicate_highlighted: list[str] = []
@@ -228,6 +246,9 @@ class PhotoSiftApp:
 
     def _shortcut_escape(self, event: tk.Event[tk.Misc]) -> str | None:
         window = event.widget.winfo_toplevel()
+        if window is self._progress_dialog:
+            self._request_progress_cancel()
+            return "break"
         if window is not self.root and isinstance(window, tk.Toplevel):
             window.destroy()
             return "break"
@@ -1008,14 +1029,21 @@ class PhotoSiftApp:
             messagebox.showwarning("Invalid face settings", str(error))
             return
         self.cleanup_status_var.set("Matching cleanup images against protected people...")
-        self._run_background(
-            lambda: analyse_cleanup_folder(
+        self._run_with_progress(
+            lambda progress, cancel_event: analyse_cleanup_folder(
                 folder,
                 database,
                 self._face_engine(threshold, min_size),
                 content_engine=OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL),
+                progress=progress,
+                cancel_event=cancel_event,
             ),
             self._cleanup_finished,
+            title="Analyzing photos",
+            description=(
+                "PhotoSift is scanning and analyzing this folder locally. "
+                "You can cancel safely between images."
+            ),
         )
 
     def _cleanup_finished(self, summary: CleanupSummary) -> None:
@@ -1226,15 +1254,23 @@ class PhotoSiftApp:
             recommendations = tuple(self._recommendations.values())
             decisions = dict(self._decisions)
             dialog.destroy()
-            self._run_background(
-                lambda: segregate_recommendations(
+            self._run_with_progress(
+                lambda progress, cancel_event: segregate_recommendations(
                     root,
                     recommendations,
                     decisions,
                     mode=mode,  # type: ignore[arg-type]
                     layout=layout,  # type: ignore[arg-type]
+                    progress=progress,
+                    cancel_event=cancel_event,
                 ),
                 self._segregation_finished,
+                title="Organizing photos",
+                description=(
+                    f"PhotoSift is {'copying' if mode == 'copy' else 'moving'} "
+                    "reviewed files. Cancellation takes "
+                    "effect safely between files."
+                ),
             )
 
         ttk.Button(buttons, text="Create folders", command=begin).pack(side="right", padx=8)
@@ -1249,12 +1285,14 @@ class PhotoSiftApp:
             f"Skipped {len(result.skipped)} file(s).\n"
             f"Failed {len(result.failed)} file(s)."
         )
+        if result.cancelled:
+            message = "Organization was cancelled safely.\n\n" + message
         if details:
             message += f"\n\nFirst failures:\n{details}"
-        if result.failed:
-            messagebox.showwarning("Segregation partially completed", message)
+        if result.failed or result.cancelled:
+            messagebox.showwarning("Organization partially completed", message)
         else:
-            messagebox.showinfo("Segregation completed", message)
+            messagebox.showinfo("Organization completed", message)
         if result.mode == "move":
             self._recommendations.clear()
             self._decisions.clear()
@@ -1531,6 +1569,165 @@ class PhotoSiftApp:
         ):
             button.configure(state=state)
 
+    def _open_progress_dialog(self, title: str, description: str) -> None:
+        dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
+        dialog.title(title)
+        dialog.geometry("620x330")
+        dialog.minsize(540, 310)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        dialog.protocol("WM_DELETE_WINDOW", self._request_progress_cancel)
+
+        frame = ttk.Frame(dialog, padding=18)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=title, font=("TkDefaultFont", 14, "bold")).pack(
+            anchor="w"
+        )
+        description_label = ttk.Label(
+            frame,
+            text=description,
+            style="Status.TLabel",
+            justify="left",
+        )
+        description_label.pack(fill="x", anchor="w", pady=(5, 18))
+        self._wrap_to(description_label, frame)
+        ttk.Label(
+            frame,
+            textvariable=self._progress_stage_var,
+            font=("TkDefaultFont", 11, "bold"),
+        ).pack(anchor="w")
+        progress_bar = ttk.Progressbar(frame, mode="indeterminate")
+        progress_bar.pack(fill="x", pady=(10, 10))
+        progress_bar.start(12)
+        self._progress_indeterminate = True
+        ttk.Label(frame, textvariable=self._progress_count_var).pack(anchor="w")
+        ttk.Label(
+            frame,
+            textvariable=self._progress_detail_var,
+            style="Status.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+        ttk.Label(
+            frame,
+            textvariable=self._progress_eta_var,
+            style="Status.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+        ttk.Label(
+            frame,
+            text="Processing locally on CPU",
+            style="Status.TLabel",
+        ).pack(anchor="w", pady=(5, 0))
+
+        cancel_button = ttk.Button(
+            frame, text="Cancel safely", command=self._request_progress_cancel
+        )
+        cancel_button.pack(side="bottom", anchor="e", pady=(16, 0))
+        self._progress_dialog = dialog
+        self._progress_bar = progress_bar
+        self._progress_cancel_button = cancel_button
+        self._progress_estimator = ProgressEstimator()
+        self._progress_stage_var.set("Starting…")
+        self._progress_count_var.set("Preparing local processing")
+        self._progress_detail_var.set("")
+        self._progress_eta_var.set("Estimated time remaining: Calculating…")
+
+    def _request_progress_cancel(self) -> None:
+        if self._progress_cancel_event is None:
+            return
+        self._progress_cancel_event.set()
+        self._progress_stage_var.set("Cancelling safely…")
+        self._progress_detail_var.set(
+            "The current file will finish before PhotoSift stops."
+        )
+        if self._progress_cancel_button is not None:
+            self._progress_cancel_button.configure(state="disabled")
+
+    def _close_progress_dialog(self) -> None:
+        if self._progress_bar is not None and self._progress_indeterminate:
+            self._progress_bar.stop()
+        if self._progress_dialog is not None:
+            self._progress_dialog.destroy()
+        self._progress_dialog = None
+        self._progress_bar = None
+        self._progress_cancel_button = None
+        self._progress_cancel_event = None
+        self._progress_estimator = None
+        self._progress_indeterminate = False
+
+    def _display_progress(self, update: ProgressUpdate) -> None:
+        if self._progress_dialog is None or self._progress_bar is None:
+            return
+        if self._progress_estimator is not None:
+            update = self._progress_estimator.add_eta(update)
+        self._progress_stage_var.set(update.stage)
+        if update.total is not None and update.total > 0:
+            if self._progress_indeterminate:
+                self._progress_bar.stop()
+                self._progress_indeterminate = False
+            self._progress_bar.configure(
+                mode="determinate", maximum=update.total, value=update.completed
+            )
+            count = f"{update.completed:,} of {update.total:,} files"
+        else:
+            if not self._progress_indeterminate:
+                self._progress_bar.configure(mode="indeterminate")
+                self._progress_bar.start(12)
+                self._progress_indeterminate = True
+            count = f"{update.completed:,} files" if update.completed else "Counting files…"
+        if update.total_bytes:
+            count += (
+                f" · {format_bytes(update.processed_bytes)} of "
+                f"{format_bytes(update.total_bytes)}"
+            )
+        if (
+            update.eta_seconds is not None
+            and update.eta_seconds > 0
+            and update.total is not None
+        ):
+            rate = (update.total - update.completed) / update.eta_seconds
+            count += f" · {rate:.1f} files/sec"
+        if update.succeeded or update.skipped or update.failed:
+            count += (
+                f" · Completed {update.succeeded:,}"
+                f" · Skipped {update.skipped:,} · Failed {update.failed:,}"
+            )
+        self._progress_count_var.set(count)
+        self._progress_detail_var.set(
+            f"Current item: {update.detail}" if update.detail else ""
+        )
+        self._progress_eta_var.set(
+            f"Estimated time remaining: {format_duration(update.eta_seconds)}"
+        )
+
+    def _run_with_progress(
+        self,
+        operation: Callable[[ProgressCallback, threading.Event], Any],
+        on_success: Callable[[Any], None],
+        *,
+        title: str,
+        description: str,
+    ) -> None:
+        if self._busy:
+            messagebox.showinfo("Operation running", "Wait for the current operation to finish.")
+            return
+        self._set_busy(True)
+        cancel_event = threading.Event()
+        self._progress_cancel_event = cancel_event
+        self._open_progress_dialog(title, description)
+
+        def report(update: ProgressUpdate) -> None:
+            self._progress_queue.put(update)
+
+        def worker() -> None:
+            try:
+                value = operation(report, cancel_event)
+            except Exception as error:
+                self._work_queue.put((False, error, on_success))
+            else:
+                self._work_queue.put((True, value, on_success))
+
+        threading.Thread(target=worker, daemon=True).start()
+
     def _run_background(
         self, operation: Callable[[], Any], on_success: Callable[[Any], None]
     ) -> None:
@@ -1552,11 +1749,19 @@ class PhotoSiftApp:
     def _poll_workers(self) -> None:
         try:
             while True:
+                self._display_progress(self._progress_queue.get_nowait())
+        except queue.Empty:
+            pass
+        try:
+            while True:
                 succeeded, value, callback = self._work_queue.get_nowait()
                 self._set_busy(False)
+                self._close_progress_dialog()
                 try:
                     if succeeded:
                         callback(value)
+                    elif isinstance(value, OperationCancelled):
+                        messagebox.showinfo("Operation cancelled", str(value))
                     else:
                         messagebox.showerror("Operation failed", str(value))
                 except Exception as error:

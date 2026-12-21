@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
@@ -14,6 +15,7 @@ from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.scanner import scan_folder
 from smart_cleanup.content import ContentEngine, ContentSignals
 from smart_cleanup.content_store import ContentCache
+from smart_cleanup.progress import OperationCancelled, ProgressCallback, ProgressUpdate
 
 
 RecommendationCategory = Literal[
@@ -118,6 +120,8 @@ def analyse_cleanup_folder(
     *,
     match_threshold: float = 0.45,
     content_engine: ContentEngine | None = None,
+    progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
 ) -> CleanupSummary:
     if not -1.0 <= match_threshold <= 1.0:
         raise ValueError("match threshold must be between -1 and 1")
@@ -125,7 +129,16 @@ def analyse_cleanup_folder(
     if not protected:
         raise ValueError("no protected people exist; confirm reference clusters first")
 
-    result = scan_folder(folder, role="cleanup")
+    result = scan_folder(
+        folder,
+        role="cleanup",
+        progress=progress,
+        cancel_event=cancel_event,
+    )
+    if cancel_event is not None and cancel_event.is_set():
+        raise OperationCancelled("Analysis cancelled before results were saved.")
+    if progress is not None:
+        progress(ProgressUpdate(stage="Saving scan results"))
     scan_id = ScanDatabase(database_path).save_scan(
         result.root, result.role, result.images, result.failures
     )
@@ -133,9 +146,14 @@ def analyse_cleanup_folder(
     content_cache = ContentCache(database_path) if content_engine is not None else None
     analysed_images = 0
     cached_images = 0
+    analysis_failures = 0
     recommendations: list[ImageRecommendation] = []
 
-    for image in result.images:
+    total_bytes = sum(image.size_bytes for image in result.images)
+    processed_bytes = 0
+    for index, image in enumerate(result.images, 1):
+        if cancel_event is not None and cancel_event.is_set():
+            raise OperationCancelled("Analysis cancelled safely between images.")
         analysis_errors: list[str] = []
         try:
             observations = cache.load(image.content_hash, engine.model_key)
@@ -165,6 +183,7 @@ def analyse_cleanup_folder(
                 analysis_errors.append(f"Text analysis failed: {error}")
                 content_signals = None
         if analysis_errors:
+            analysis_failures += 1
             category: RecommendationCategory = "review"
             reasons = tuple(analysis_errors) + (
                 "Analysis was incomplete; manual review required",
@@ -215,7 +234,31 @@ def analyse_cleanup_folder(
                 ),
             )
         )
+        processed_bytes += image.size_bytes
+        if progress is not None:
+            progress(
+                ProgressUpdate(
+                    stage="Analyzing faces and content",
+                    completed=index,
+                    total=len(result.images),
+                    processed_bytes=processed_bytes,
+                    total_bytes=total_bytes,
+                    succeeded=len(recommendations),
+                    failed=analysis_failures,
+                    detail=image.path.name,
+                )
+            )
 
+    if progress is not None:
+        progress(
+            ProgressUpdate(
+                stage="Finding exact duplicates",
+                completed=0,
+                total=1,
+            )
+        )
+    if cancel_event is not None and cancel_event.is_set():
+        raise OperationCancelled("Analysis cancelled before duplicate detection.")
     by_path = {item.image.path: index for index, item in enumerate(recommendations)}
     for duplicate_group in find_exact_duplicates(result.images):
         keeper = min(duplicate_group.files, key=lambda item: str(item.path))
@@ -242,10 +285,14 @@ def analyse_cleanup_folder(
             )
 
     ordered = tuple(sorted(recommendations, key=lambda item: str(item.image.path)))
+    if progress is not None:
+        progress(ProgressUpdate(stage="Saving recommendations"))
+    if cancel_event is not None and cancel_event.is_set():
+        raise OperationCancelled("Analysis cancelled before recommendations were saved.")
     cleanup_run_id = _persist_cleanup_run(
         database_path, scan_id, engine.model_key, match_threshold, ordered
     )
-    return CleanupSummary(
+    summary = CleanupSummary(
         scan_id=scan_id,
         cleanup_run_id=cleanup_run_id,
         result=result,
@@ -253,4 +300,17 @@ def analyse_cleanup_folder(
         analysed_images=analysed_images,
         cached_images=cached_images,
     )
+    if progress is not None:
+        progress(
+            ProgressUpdate(
+                stage="Analysis complete",
+                completed=len(result.images),
+                total=len(result.images),
+                processed_bytes=total_bytes,
+                total_bytes=total_bytes,
+                succeeded=len(recommendations),
+                failed=len(result.failures),
+            )
+        )
+    return summary
 
