@@ -271,9 +271,10 @@ A performance change is ready only when:
 - Evaluated DirectML packaging. It remains unavailable in this release because
   an equivalent lower-level ONNX preprocessing/postprocessing adapter has not
   yet passed classification-parity tests.
-- The development machine had no working NVIDIA driver and used a non-CUDA
-  OpenCV build. Consequently GPU throughput/VRAM figures could not be measured;
-  capability diagnostics report this explicitly rather than publishing
+- The development machine now has a working NVIDIA driver, CUDA 12.4 toolkit,
+  and cuDNN. The installed PyPI OpenCV build remains CPU-only, so GPU
+  throughput/VRAM figures still cannot be measured until a CUDA-enabled OpenCV
+  build is installed. Diagnostics report this explicitly rather than publishing
   fabricated performance results.
 
 ## Phase 5 implementation status (December 21, 2026)
@@ -331,6 +332,22 @@ A performance change is ready only when:
 - Test slow disks, low-memory systems, cancellation, crashes, and resume.
 - Tune default worker counts and batch sizes from collected local benchmarks.
 - Document realistic performance ranges rather than promising a fixed speedup.
+
+#### Implementation status (December 21, 2026)
+
+- Benchmark reports now include an observed throughput range, environment data,
+  peak Python memory, and clearly labelled scan-only 10,000/100,000 projections.
+- Default scan and inference concurrency now adapts to available memory and is
+  capped at four workers to behave more predictably on slower disks.
+- ETA uses bytes for hashing/copy work, waits for five seconds, five samples,
+  and five percent progress, and stays in `Calculating...` state before that.
+- Existing focused tests cover bounded queues, delayed storage, cancellation,
+  pause/resume, interrupted inference resume, cache reuse, and database safety.
+- Windows and Linux execute the same complete test suite in the release build.
+- Added `docs/performance-validation.md` with the physical 10k/100k release
+  qualification matrix. Per request, this change does not generate or process a
+  new 100,000-image fixture; such runs remain an explicit pre-release hardware
+  qualification rather than an ordinary automated test.
 
 ## Key decision
 

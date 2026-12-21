@@ -168,6 +168,8 @@ replace the reference pipeline. CPU and GPU processing are both fully local.
 Run `uv run photosift doctor` to see which backends this installation can use.
 For NVIDIA problems, first confirm `nvidia-smi` works, then confirm OpenCV's build
 information reports `NVIDIA CUDA: YES`. Selecting CPU is the supported fallback.
+For repeatable large-library measurements and release qualification, see
+[Performance validation](docs/performance-validation.md).
 
 Useful shortcuts:
 

@@ -256,10 +256,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Iterations: {len(result.runs)}")
             print(f"Median time: {result.median_seconds:.3f} seconds")
             print(
-                "Median throughput: "
-                f"{result.median_images_per_second:.1f} images/second"
+                "Observed throughput: "
+                f"{result.slowest_images_per_second:.1f}-"
+                f"{result.fastest_images_per_second:.1f} images/second "
+                f"(median {result.median_images_per_second:.1f})"
             )
             print(f"Peak Python memory: {_format_bytes(result.peak_memory_bytes)}")
+            if result.projected_10k_seconds is not None:
+                assert result.projected_100k_seconds is not None
+                print(
+                    "Scan-only projection: "
+                    f"10,000 images in {result.projected_10k_seconds:.1f}s; "
+                    f"100,000 images in {result.projected_100k_seconds:.1f}s"
+                )
+            else:
+                print("Scan-only projection unavailable: no valid images were measured.")
+            print("Projections exclude face/text inference and file organization.")
         return 0
     if arguments.command == "clusters":
         store = PeopleStore(arguments.database)

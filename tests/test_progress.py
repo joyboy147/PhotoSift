@@ -28,6 +28,7 @@ class ProgressTests(unittest.TestCase):
             smoothing=0.5,
             minimum_samples=3,
             minimum_elapsed=0.0,
+            minimum_fraction=0.0,
         )
 
         self.assertIsNone(
@@ -64,10 +65,46 @@ class ProgressTests(unittest.TestCase):
         )
 
     def test_formats_estimated_durations(self) -> None:
-        self.assertEqual(format_duration(None), "Calculating…")
+        self.assertEqual(format_duration(None), "Calculating...")
         self.assertEqual(format_duration(14.4), "about 14 sec")
         self.assertEqual(format_duration(125), "about 2 min 05 sec")
         self.assertEqual(format_duration(3720), "about 1 hr 02 min")
+
+    def test_large_job_withholds_eta_until_meaningful_progress(self) -> None:
+        clock = FakeClock()
+        estimator = ProgressEstimator(
+            clock=clock,
+            minimum_samples=2,
+            minimum_elapsed=5.0,
+            minimum_fraction=0.05,
+        )
+        estimator.add_eta(ProgressUpdate("Analyzing", 0, 8_000))
+        for completed in (100, 200, 300):
+            clock.now += 2.0
+            update = estimator.add_eta(
+                ProgressUpdate("Analyzing", completed, 8_000)
+            )
+            self.assertIsNone(update.eta_seconds)
+        clock.now += 2.0
+        update = estimator.add_eta(ProgressUpdate("Analyzing", 400, 8_000))
+        self.assertIsNotNone(update.eta_seconds)
+
+    def test_copy_eta_uses_bytes_instead_of_uneven_file_count(self) -> None:
+        clock = FakeClock()
+        estimator = ProgressEstimator(
+            clock=clock,
+            minimum_samples=1,
+            minimum_elapsed=0.0,
+            minimum_fraction=0.0,
+        )
+        estimator.add_eta(
+            ProgressUpdate("Copying", 0, 10, processed_bytes=0, total_bytes=1_000)
+        )
+        clock.now = 1.0
+        update = estimator.add_eta(
+            ProgressUpdate("Copying", 1, 10, processed_bytes=100, total_bytes=1_000)
+        )
+        self.assertEqual(update.eta_seconds, 9.0)
 
     def test_pause_controller_blocks_until_resumed(self) -> None:
         controller = PauseController()

@@ -68,15 +68,19 @@ class ProgressEstimator:
         *,
         clock: Callable[[], float] = time.monotonic,
         smoothing: float = 0.25,
-        minimum_samples: int = 3,
-        minimum_elapsed: float = 1.0,
+        minimum_samples: int = 5,
+        minimum_elapsed: float = 5.0,
+        minimum_fraction: float = 0.05,
     ) -> None:
         if not 0.0 < smoothing <= 1.0:
             raise ValueError("smoothing must be between 0 and 1")
+        if not 0.0 <= minimum_fraction < 1.0:
+            raise ValueError("minimum_fraction must be between 0 and 1")
         self._clock = clock
         self._smoothing = smoothing
         self._minimum_samples = minimum_samples
         self._minimum_elapsed = minimum_elapsed
+        self._minimum_fraction = minimum_fraction
         self._stage = ""
         self._started_at = 0.0
         self._last_at = 0.0
@@ -86,17 +90,27 @@ class ProgressEstimator:
 
     def add_eta(self, update: ProgressUpdate) -> ProgressUpdate:
         now = self._clock()
-        if update.stage != self._stage or update.completed < self._last_completed:
+        stage_name = update.stage.casefold()
+        byte_weighted_stage = any(
+            word in stage_name
+            for word in ("scanning", "hashing", "organizing", "copying", "moving")
+        )
+        use_bytes = bool(
+            byte_weighted_stage and update.total_bytes and update.total_bytes > 0
+        )
+        completed = update.processed_bytes if use_bytes else update.completed
+        total = update.total_bytes if use_bytes else update.total
+        if update.stage != self._stage or completed < self._last_completed:
             self._stage = update.stage
             self._started_at = now
             self._last_at = now
-            self._last_completed = update.completed
+            self._last_completed = completed
             self._rate = None
             self._samples = 0
             return replace(update, eta_seconds=None)
 
         elapsed = now - self._last_at
-        completed_delta = update.completed - self._last_completed
+        completed_delta = completed - self._last_completed
         if elapsed > 0 and completed_delta > 0:
             instant_rate = completed_delta / elapsed
             if self._rate is None:
@@ -107,15 +121,16 @@ class ProgressEstimator:
             self._samples += 1
 
         self._last_at = now
-        self._last_completed = update.completed
-        total = update.total
+        self._last_completed = completed
+        fraction = 0.0 if not total else completed / total
         enough_history = (
             self._samples >= self._minimum_samples
             and now - self._started_at >= self._minimum_elapsed
+            and fraction >= self._minimum_fraction
         )
         if (
             total is None
-            or update.completed >= total
+            or completed >= total
             or not enough_history
             or self._rate is None
             or self._rate <= 0
@@ -123,13 +138,13 @@ class ProgressEstimator:
             return replace(update, eta_seconds=None)
         return replace(
             update,
-            eta_seconds=max(0.0, (total - update.completed) / self._rate),
+            eta_seconds=max(0.0, (total - completed) / self._rate),
         )
 
 
 def format_duration(seconds: float | None) -> str:
     if seconds is None:
-        return "Calculating…"
+        return "Calculating..."
     rounded = max(0, round(seconds))
     if rounded < 60:
         return f"about {rounded} sec"

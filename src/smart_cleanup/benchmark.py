@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import statistics
+import platform
+import sys
 import time
 import tracemalloc
 from dataclasses import asdict, dataclass
@@ -27,6 +29,12 @@ class BenchmarkResult:
     median_seconds: float
     median_images_per_second: float
     peak_memory_bytes: int
+    slowest_images_per_second: float
+    fastest_images_per_second: float
+    projected_10k_seconds: float | None
+    projected_100k_seconds: float | None
+    platform: str
+    python_version: str
 
     def as_dict(self) -> dict[str, object]:
         return {
@@ -37,6 +45,17 @@ class BenchmarkResult:
             "median_seconds": self.median_seconds,
             "median_images_per_second": self.median_images_per_second,
             "peak_memory_bytes": self.peak_memory_bytes,
+            "observed_images_per_second": {
+                "slowest": self.slowest_images_per_second,
+                "median": self.median_images_per_second,
+                "fastest": self.fastest_images_per_second,
+            },
+            "scan_only_projections_seconds": {
+                "10000_images": self.projected_10k_seconds,
+                "100000_images": self.projected_100k_seconds,
+            },
+            "platform": self.platform,
+            "python_version": self.python_version,
         }
 
 
@@ -75,14 +94,19 @@ def benchmark_scan(
         _, peak_memory = tracemalloc.get_traced_memory()
     finally:
         tracemalloc.stop()
+    median_rate = statistics.median(run.images_per_second for run in runs)
     return BenchmarkResult(
         folder=root,
         workers=workers,
         max_in_flight=limit,
         runs=tuple(runs),
         median_seconds=statistics.median(run.seconds for run in runs),
-        median_images_per_second=statistics.median(
-            run.images_per_second for run in runs
-        ),
+        median_images_per_second=median_rate,
         peak_memory_bytes=peak_memory,
+        slowest_images_per_second=min(run.images_per_second for run in runs),
+        fastest_images_per_second=max(run.images_per_second for run in runs),
+        projected_10k_seconds=None if median_rate <= 0 else 10_000 / median_rate,
+        projected_100k_seconds=None if median_rate <= 0 else 100_000 / median_rate,
+        platform=platform.platform(),
+        python_version=sys.version.split()[0],
     )

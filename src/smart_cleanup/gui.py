@@ -1144,10 +1144,10 @@ class PhotoSiftApp:
             item.image for item in summary.recommendations
         )
         self.cleanup_status_var.set(
-            f"Important {summary.count('important')} · Review {summary.count('review')} · "
+            f"Important {summary.count('important')} | Review {summary.count('review')} | "
             f"Suggested {summary.count('suggested_for_deletion')} "
-            f"({format_bytes(summary.suggested_deletion_bytes)}) · "
-            f"Cached {summary.cached_images} · Backend {summary.backend_id}"
+            f"({format_bytes(summary.suggested_deletion_bytes)}) | "
+            f"Cached {summary.cached_images} | Backend {summary.backend_id}"
         )
         self._render_cleanup()
         self._update_decision_summary()
@@ -1241,9 +1241,9 @@ class PhotoSiftApp:
             if self._decisions.get(item.image.path) == "delete"
         ]
         total = sum(item.image.size_bytes for item in selected)
-        current = self.cleanup_status_var.get().split(" · Selected", maxsplit=1)[0]
+        current = self.cleanup_status_var.get().split(" | Selected", maxsplit=1)[0]
         self.cleanup_status_var.set(
-            f"{current} · Selected {len(selected)} ({format_bytes(total)})"
+            f"{current} | Selected {len(selected)} ({format_bytes(total)})"
         )
 
     def _show_segregation_dialog(self) -> None:
@@ -1275,7 +1275,7 @@ class PhotoSiftApp:
                 "Unmarked Important images go to safe; uncertain images go to review; "
                 "deletion suggestions go to delete. Existing folders are reused and "
                 "existing files are never overwritten. The delete folder is only a review "
-                "bucket—it does not permanently delete anything."
+                "bucket - it does not permanently delete anything."
             ),
             wraplength=520,
             justify="left",
@@ -1527,8 +1527,8 @@ class PhotoSiftApp:
         ttk.Label(
             summary,
             text=(
-                f"{len(plan.items)} selected · {format_bytes(plan.total_bytes)} · "
-                f"{plan.warning_count} warnings · {plan.blocker_count} blockers · "
+                f"{len(plan.items)} selected | {format_bytes(plan.total_bytes)} | "
+                f"{plan.warning_count} warnings | {plan.blocker_count} blockers | "
                 f"Safety audit: {eligibility}"
             ),
         ).pack(side="left")
@@ -1724,10 +1724,10 @@ class PhotoSiftApp:
         self._progress_cancel_button = cancel_button
         self._progress_pause_button = pause_button
         self._progress_estimator = ProgressEstimator()
-        self._progress_stage_var.set("Starting…")
+        self._progress_stage_var.set("Starting...")
         self._progress_count_var.set("Preparing local processing")
         self._progress_detail_var.set("")
-        self._progress_eta_var.set("Estimated time remaining: Calculating…")
+        self._progress_eta_var.set("Estimated time remaining: Calculating...")
 
     def _request_progress_cancel(self) -> None:
         if self._progress_cancel_event is None:
@@ -1735,7 +1735,7 @@ class PhotoSiftApp:
         self._progress_cancel_event.set()
         if self._progress_pause_controller is not None:
             self._progress_pause_controller.resume()
-        self._progress_stage_var.set("Cancelling safely…")
+        self._progress_stage_var.set("Cancelling safely...")
         self._progress_detail_var.set(
             "The current file will finish before PhotoSift stops."
         )
@@ -1751,7 +1751,7 @@ class PhotoSiftApp:
         if controller.paused:
             controller.resume()
             self._progress_estimator = ProgressEstimator()
-            self._progress_stage_var.set("Resuming…")
+            self._progress_stage_var.set("Resuming...")
             if self._progress_pause_button is not None:
                 self._progress_pause_button.configure(text="Pause")
         else:
@@ -1800,10 +1800,10 @@ class PhotoSiftApp:
                 self._progress_bar.configure(mode="indeterminate")
                 self._progress_bar.start(12)
                 self._progress_indeterminate = True
-            count = f"{update.completed:,} files" if update.completed else "Counting files…"
+            count = f"{update.completed:,} files" if update.completed else "Counting files..."
         if update.total_bytes:
             count += (
-                f" · {format_bytes(update.processed_bytes)} of "
+                f" | {format_bytes(update.processed_bytes)} of "
                 f"{format_bytes(update.total_bytes)}"
             )
         if (
@@ -1811,12 +1811,18 @@ class PhotoSiftApp:
             and update.eta_seconds > 0
             and update.total is not None
         ):
-            rate = (update.total - update.completed) / update.eta_seconds
-            count += f" · {rate:.1f} files/sec"
+            if update.total_bytes and update.total_bytes > update.processed_bytes:
+                byte_rate = (
+                    update.total_bytes - update.processed_bytes
+                ) / update.eta_seconds
+                count += f" | {format_bytes(round(byte_rate))}/sec"
+            else:
+                rate = (update.total - update.completed) / update.eta_seconds
+                count += f" | {rate:.1f} files/sec"
         if update.succeeded or update.skipped or update.failed:
             count += (
-                f" · Completed {update.succeeded:,}"
-                f" · Skipped {update.skipped:,} · Failed {update.failed:,}"
+                f" | Completed {update.succeeded:,}"
+                f" | Skipped {update.skipped:,} | Failed {update.failed:,}"
             )
         self._progress_count_var.set(count)
         self._progress_detail_var.set(
