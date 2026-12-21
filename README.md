@@ -233,6 +233,9 @@ rules are:
 1. Scanning and inference never modify source images.
 2. Not recognizing a protected person is never enough reason to delete a photo.
 3. Uncertain classifications default to Review.
+   Low-light and backlit images are never suggested for deletion based on their
+   content ([details](docs/low-light.md)). After upgrading, re-enrol and
+   reconfirm protected people once.
 4. At least one byte-identical copy remains when handling exact duplicates.
 5. A deletion plan is rebuilt immediately before execution.
 6. Each selected file is hashed again immediately before it is moved.

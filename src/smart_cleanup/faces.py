@@ -7,9 +7,15 @@ from pathlib import Path
 from typing import Protocol, Sequence
 
 from smart_cleanup.image_io import decode_opencv_image
+from smart_cleanup.lighting import LOW_LIGHT_MEDIAN_LUMA, measure_lighting
 
 
 Embedding = tuple[float, ...]
+
+# Second detection pass, used only for low-light images (docs/low-light.md).
+LOW_LIGHT_DETECTION_THRESHOLD = 0.85
+LOW_LIGHT_TARGET_MEDIAN = 0.45
+LOW_LIGHT_MIN_GAMMA = 0.35
 
 
 @dataclass(frozen=True, slots=True)
@@ -84,6 +90,7 @@ class OpenCvFaceEngine:
         detection_threshold: float = 0.92,
         nms_threshold: float = 0.25,
         min_face_size: int = 16,
+        low_light_detection_threshold: float | None = LOW_LIGHT_DETECTION_THRESHOLD,
     ) -> None:
         if max_inference_edge < 320:
             raise ValueError("max_inference_edge must be at least 320")
@@ -106,9 +113,26 @@ class OpenCvFaceEngine:
         self._cv2 = cv2
         self._np = np
         self._max_edge = max_inference_edge
+        self._detection_threshold = detection_threshold
+        # Never stricter than the threshold used for the normal pass.
+        self._low_light_threshold = (
+            None
+            if low_light_detection_threshold is None
+            else min(detection_threshold, low_light_detection_threshold)
+        )
         self._model_key = self._build_model_key(
             max_inference_edge, detection_threshold, nms_threshold, min_face_size
         )
+        if self._low_light_threshold is not None:
+            # New detection behaviour must not reuse previously cached results.
+            settings = (
+                f"{self._model_key};low={self._low_light_threshold};"
+                f"luma={LOW_LIGHT_MEDIAN_LUMA};target={LOW_LIGHT_TARGET_MEDIAN};"
+                f"gamma={LOW_LIGHT_MIN_GAMMA}"
+            )
+            self._model_key = (
+                "opencv-yunet-sface:" + hashlib.sha256(settings.encode()).hexdigest()
+            )
         self._min_face_size = min_face_size
         self._detector = cv2.FaceDetectorYN_create(
             str(self.detector_model),
@@ -165,10 +189,10 @@ class OpenCvFaceEngine:
         height, width = inference_image.shape[:2]
         self._detector.setInputSize((width, height))
         _, faces = self._detector.detect(inference_image)
-        if faces is None:
-            return ()
-
-        filtered_faces = self._filter_detections(faces)
+        filtered_faces = [] if faces is None else self._filter_detections(faces)
+        filtered_faces = self._add_low_light_detections(
+            inference_image, filtered_faces
+        )
         observations: list[FaceObservation] = []
         inverse_scale = 1.0 / scale
         for detected in filtered_faces:
@@ -185,6 +209,39 @@ class OpenCvFaceEngine:
                 )
             )
         return tuple(observations)
+
+    def _add_low_light_detections(
+        self, image: object, accepted: list[object]
+    ) -> list[object]:
+        """Add faces that only appear on a brightened copy of a dark image.
+
+        Detections from the normal pass are kept unchanged. The brightened copy
+        is used for detection only; embeddings still come from original pixels.
+        """
+        cv2, np = self._cv2, self._np
+        if self._low_light_threshold is None:
+            return accepted
+        lighting = measure_lighting(cv2, np, image)
+        if not lighting.low_light:
+            return accepted
+        median = max(lighting.median_luma, 1.0) / 255.0
+        gamma = max(
+            LOW_LIGHT_MIN_GAMMA,
+            math.log(LOW_LIGHT_TARGET_MEDIAN) / math.log(median),
+        )
+        table = (255.0 * (np.arange(256) / 255.0) ** gamma).astype(np.uint8)
+        self._detector.setScoreThreshold(self._low_light_threshold)
+        try:
+            _, faces = self._detector.detect(cv2.LUT(image, table))
+        finally:
+            self._detector.setScoreThreshold(self._detection_threshold)
+        if faces is None:
+            return accepted
+        return accepted + [
+            face
+            for face in self._filter_detections(faces)
+            if all(self._iou(face, prior) < 0.25 for prior in accepted)
+        ]
 
     @staticmethod
     def _iou(left: object, right: object) -> float:

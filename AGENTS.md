@@ -28,6 +28,7 @@ Git. Read `models/README.md` before changing model sources or versions.
 
 - `src/smart_cleanup/scanner.py`: safe recursive image discovery and hashing
 - `src/smart_cleanup/faces.py`: YuNet detection and SFace embeddings
+- `src/smart_cleanup/lighting.py`: low-light and backlit quality signal
 - `src/smart_cleanup/content.py`: PP-OCR text-layout analysis
 - `src/smart_cleanup/enrollment.py`: reference-folder face clustering
 - `src/smart_cleanup/people_store.py`: protected-person decisions
