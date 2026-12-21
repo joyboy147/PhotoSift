@@ -168,6 +168,18 @@ replace the reference pipeline. CPU and GPU processing are both fully local.
 Run `uv run photosift doctor` to see which backends this installation can use.
 For NVIDIA problems, first confirm `nvidia-smi` works, then confirm OpenCV's build
 information reports `NVIDIA CUDA: YES`. Selecting CPU is the supported fallback.
+
+Linux developers with CUDA, cuDNN, GCC 13, CMake, and Ninja installed can build
+a project-local CUDA OpenCV for an RTX 4050 (`sm_89`) with:
+
+```bash
+scripts/build_opencv_cuda.sh
+```
+
+The build is stored under ignored `build/opencv-cuda` output and installs into
+the current `.venv`; it does not change PhotoSift's standard CPU release
+dependency. Re-running `uv sync --reinstall-package opencv-python-headless`
+restores the ordinary CPU wheel.
 For repeatable large-library measurements and release qualification, see
 [Performance validation](docs/performance-validation.md).
 

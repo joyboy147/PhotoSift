@@ -260,14 +260,20 @@ def recommended_batch_policy(vram_megabytes: int | None) -> BatchPolicy:
     return BatchPolicy(max_batch_size=8, max_in_flight=16, vram_megabytes=vram_megabytes)
 
 
+def _opencv_build_has_cuda(build_information: str) -> bool:
+    """Accept OpenCV's CUDA line with or without version details."""
+    return any(
+        line.strip().startswith("NVIDIA CUDA:")
+        and line.split(":", 1)[1].strip().startswith("YES")
+        for line in build_information.splitlines()
+    )
+
+
 def _cuda_capability() -> BackendCapabilities:
     try:
         import cv2
         build = cv2.getBuildInformation()
-        built = any(
-            line.strip().startswith("NVIDIA CUDA:") and line.rstrip().endswith("YES")
-            for line in build.splitlines()
-        )
+        built = _opencv_build_has_cuda(build)
         devices = cv2.cuda.getCudaEnabledDeviceCount() if hasattr(cv2, "cuda") else 0
     except Exception as error:
         return BackendCapabilities("opencv-cuda", "OpenCV CUDA", "gpu", False, False, str(error))

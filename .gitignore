@@ -13,6 +13,7 @@ env/
 # Packaging and test output
 build/
 dist/
+.opencv-cuda/
 *.egg-info/
 .coverage
 htmlcov/

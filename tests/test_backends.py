@@ -11,6 +11,7 @@ from smart_cleanup.backends import (
     BackendCapabilities,
     BackendUnavailableError,
     OpenCvCpuBackend,
+    _opencv_build_has_cuda,
     available_backends,
     recommended_batch_policy,
     select_backend,
@@ -35,6 +36,13 @@ class FakeContentEngine:
 
 
 class BackendTests(unittest.TestCase):
+    def test_cuda_build_parser_accepts_version_details(self) -> None:
+        self.assertTrue(
+            _opencv_build_has_cuda("NVIDIA CUDA: YES (ver 12.4, CUFFT CUBLAS)")
+        )
+        self.assertTrue(_opencv_build_has_cuda("NVIDIA CUDA: YES"))
+        self.assertFalse(_opencv_build_has_cuda("NVIDIA CUDA: NO"))
+
     def test_cpu_backend_preserves_reference_engine_results(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "photo.png"
