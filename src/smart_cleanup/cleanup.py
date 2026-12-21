@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
@@ -10,6 +11,7 @@ from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.duplicates import find_exact_duplicates
 from smart_cleanup.face_store import FaceCache
 from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
+from smart_cleanup.lighting import LightingSignals, analyse_lighting
 from smart_cleanup.models import ImageRecord, ScanResult
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.scanner import scan_folder
@@ -120,6 +122,7 @@ def analyse_cleanup_folder(
     *,
     match_threshold: float = 0.45,
     content_engine: ContentEngine | None = None,
+    lighting_analyser: Callable[[Path], LightingSignals] = analyse_lighting,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
 ) -> CleanupSummary:
@@ -168,6 +171,15 @@ def analyse_cleanup_folder(
             analysis_errors.append(f"Face analysis failed: {error}")
 
         best_match = _strongest_match(observations, protected, match_threshold)
+        lighting_reasons: tuple[str, ...] = ()
+        try:
+            lighting = lighting_analyser(image.path)
+            if lighting.low_light:
+                lighting_reasons = ("Low-light image; manual review recommended",)
+            elif lighting.backlit:
+                lighting_reasons = ("Backlit image; manual review recommended",)
+        except Exception as error:
+            analysis_errors.append(f"Lighting analysis failed: {error}")
         content_signals = None
         if content_engine is not None and content_cache is not None:
             try:
@@ -199,6 +211,15 @@ def analyse_cleanup_folder(
             reasons = (
                 "Text-heavy white document-like image; manual review required",
                 f"Detected text regions: {content_signals.text_region_count}",
+            )
+        elif lighting_reasons:
+            # Must precede the meme rule: dark photos never get a content-based
+            # deletion suggestion.
+            category = "review"
+            reasons = lighting_reasons + (
+                (f"Faces detected: {len(observations)}; match is uncertain",)
+                if observations
+                else ("No face detected, which is unreliable in poor lighting",)
             )
         elif content_signals is not None and content_signals.likely_text_graphic:
             category = "suggested_for_deletion"

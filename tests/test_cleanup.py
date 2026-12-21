@@ -12,6 +12,7 @@ from smart_cleanup.enrollment import enroll_reference_folder
 from smart_cleanup.faces import FaceObservation
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.content import ContentSignals
+from smart_cleanup.lighting import LightingSignals
 
 
 class ColorFaceEngine:
@@ -217,6 +218,67 @@ class CleanupTests(unittest.TestCase):
                 duplicate.reasons,
             )
             self.assertIn("Exact duplicate", duplicate.reasons)
+
+    def test_dark_images_stay_review_but_protection_and_duplicates_apply(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            # A dark, text-heavy frame such as a neon sign at night.
+            Image.new("RGB", (20, 20), (10, 10, 10)).save(cleanup / "quote-night.png")
+            Image.new("RGB", (20, 20), (5, 5, 5)).save(cleanup / "night-a.png")
+            (cleanup / "night-b.png").write_bytes((cleanup / "night-a.png").read_bytes())
+            Image.new("RGB", (20, 20), "red").save(cleanup / "family.png")
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+
+            summary = analyse_cleanup_folder(
+                cleanup,
+                database,
+                ColorFaceEngine(),
+                content_engine=FakeContentEngine(),
+                # Force the signal for every file, including the protected one.
+                lighting_analyser=lambda _path: LightingSignals(8.0, 1.0, 0.0),
+            )
+
+            by_name = {item.image.path.name: item for item in summary.recommendations}
+            message = "Low-light image; manual review recommended"
+            self.assertEqual(by_name["quote-night.png"].category, "review")
+            self.assertEqual(by_name["quote-night.png"].reasons[0], message)
+            self.assertEqual(by_name["night-a.png"].category, "review")
+            self.assertEqual(by_name["family.png"].category, "important")
+            self.assertEqual(by_name["night-b.png"].category, "suggested_for_deletion")
+            self.assertIn(message, by_name["night-b.png"].reasons)
+
+    def test_lighting_failure_becomes_review(self) -> None:
+        def fail(_path: Path) -> LightingSignals:
+            raise ValueError("simulated")
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            Image.new("RGB", (20, 20), "green").save(cleanup / "quote.png")
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+
+            summary = analyse_cleanup_folder(
+                cleanup,
+                database,
+                ColorFaceEngine(),
+                content_engine=FakeContentEngine(),
+                lighting_analyser=fail,
+            )
+
+            self.assertEqual(summary.recommendations[0].category, "review")
 
 
 if __name__ == "__main__":
