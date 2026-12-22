@@ -139,10 +139,10 @@ uv run photosift-gui
 
 Then follow the three tabs:
 
-1. **People:** select **Choose folder…** beside Reference folder, choose it in
+1. **People:** select **Choose folder...** beside Reference folder, choose it in
    your operating system's folder picker, select **Find people**, and protect
    the detected people you care about.
-2. **Review:** use **Choose folder…** to select a cleanup folder, select
+2. **Review:** use **Choose folder...** to select a cleanup folder, select
    **Analyze photos**, and verify or override the recommendations.
 3. **Organize:** copy into review buckets first, or inspect a deletion plan when
    you are ready.

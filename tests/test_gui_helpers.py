@@ -15,6 +15,15 @@ from smart_cleanup.models import ImageRecord
 
 
 class GuiHelperTests(unittest.TestCase):
+    def test_gui_source_uses_ascii_text_to_avoid_missing_glyphs(self) -> None:
+        gui_source = (
+            Path(__file__).resolve().parents[1]
+            / "src"
+            / "smart_cleanup"
+            / "gui.py"
+        ).read_text(encoding="utf-8")
+        self.assertTrue(gui_source.isascii())
+
     def test_folder_display_name_hides_an_empty_technical_path(self) -> None:
         self.assertEqual(folder_display_name(""), "No folder selected")
         self.assertEqual(

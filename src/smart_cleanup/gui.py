@@ -538,7 +538,7 @@ class PhotoSiftApp:
             controls, textvariable=self.reference_var, state="readonly"
         ).grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
         ttk.Button(
-            controls, text="Choose folder…", command=self._choose_reference
+            controls, text="Choose folder...", command=self._choose_reference
         ).grid(row=1, column=2, pady=(7, 0))
         self.reference_open_button = ttk.Button(
             controls,
@@ -650,7 +650,7 @@ class PhotoSiftApp:
             controls, textvariable=self.cleanup_var, state="readonly"
         ).grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
         ttk.Button(
-            controls, text="Choose folder…", command=self._choose_cleanup
+            controls, text="Choose folder...", command=self._choose_cleanup
         ).grid(row=1, column=2, pady=(7, 0))
         self.cleanup_open_button = ttk.Button(
             controls,
