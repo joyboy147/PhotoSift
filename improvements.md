@@ -64,6 +64,10 @@ PhotoSift should offer three understandable modes in Settings:
 - Fall back to CPU cleanly if initialization or inference fails.
 - Show the backend actually in use rather than merely saying "GPU enabled."
 
+Automatic is a convenience setting, not a GPU requirement. In the official
+CPU-first packages it selects CPU; a GPU is used only after the user or packager
+has installed a compatible optional backend.
+
 ### CPU
 
 - Work on every supported Windows/Linux computer.
@@ -271,11 +275,11 @@ A performance change is ready only when:
 - Evaluated DirectML packaging. It remains unavailable in this release because
   an equivalent lower-level ONNX preprocessing/postprocessing adapter has not
   yet passed classification-parity tests.
-- The development machine now has a working NVIDIA driver, CUDA 12.4 toolkit,
-  and cuDNN. The installed PyPI OpenCV build remains CPU-only, so GPU
-  throughput/VRAM figures still cannot be measured until a CUDA-enabled OpenCV
-  build is installed. Diagnostics report this explicitly rather than publishing
-  fabricated performance results.
+- The development machine has a working NVIDIA driver, CUDA 12.4 toolkit,
+  cuDNN 9, and a project-local OpenCV 5.1.0 CUDA build. Device discovery and one
+  real YuNet/PP-OCR inference smoke test passed on an RTX 4050. This proves the
+  optional path works locally; it is not a large-library benchmark or a reason
+  to make CUDA a release requirement.
 
 ## Phase 5 implementation status (December 21, 2026)
 
@@ -283,6 +287,9 @@ A performance change is ready only when:
 - The progress dialog reports the backend actually selected.
 - Standard Windows/Linux packages remain CPU-compatible and do not acquire a
   mandatory GPU runtime dependency.
+- CPU is the recommended default for most users. CUDA remains an advanced,
+  separately installed option because its development dependencies are large
+  and only model inference—not scanning, hashing, or file organization—benefits.
 - Added setup, driver, capability, privacy, and fallback guidance to the README.
 - GPU mode fails early with an actionable explanation when acceleration is not
   supported; Automatic continues on CPU.

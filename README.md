@@ -32,8 +32,8 @@ recommendation, and leaves the final decision to you.
   Review, or Delete.
 - **Safety before cleanup totals** — exact duplicates retain at least one copy,
   file hashes are rechecked, and deletion uses the operating-system recycle bin.
-- **Runs on ordinary computers** — CPU-only inference is supported; compatible
-  OpenCV CUDA builds can optionally accelerate local model inference.
+- **Runs on ordinary computers** — the normal release uses CPU inference and is
+  the recommended, fully supported choice. CUDA acceleration is optional.
 - **Useful beyond WhatsApp** — select any folder containing JPEG, PNG, or WebP
   images, including nested folders.
 
@@ -147,19 +147,28 @@ completed files and bytes, processing speed, an approximate remaining time, and
 per-operation outcomes. Long operations can be paused, resumed, or cancelled
 safely between files.
 
-### CPU and GPU modes
+### CPU and optional GPU modes
+
+> [!NOTE]
+> **CUDA is not required to use PhotoSift.** The normal Windows and Linux
+> downloads run on the CPU and are suitable for most photo libraries. CUDA is
+> an optional advanced setup for NVIDIA users who process unusually large
+> collections; it is not bundled with the release and may require several
+> gigabytes of developer dependencies while it is being built.
 
 Open **Settings → Performance** to choose:
 
-- **Automatic (recommended):** uses a compatible local GPU when PhotoSift can
-  initialize one, otherwise uses CPU. If GPU inference fails during cleanup,
+- **Automatic:** uses a compatible local GPU when one has been installed
+  separately; otherwise it uses CPU. If GPU inference fails during cleanup,
   the current operation retries locally on CPU.
-- **CPU:** works with the normal Windows and Linux release packages.
+- **CPU (recommended for most users):** works out of the box with the normal
+  Windows and Linux release packages and needs no CUDA toolkit or cuDNN.
 - **GPU:** requires an NVIDIA GPU, a working driver, and an OpenCV build compiled
   with CUDA DNN support. PhotoSift refuses this mode with an actionable message
   when those requirements are not met.
 
-The standard release remains CPU-compatible. The `opencv-python-headless`
+The standard release is CPU-first and does not bundle CUDA, cuDNN, a compiler,
+or a second GPU-specific application archive. The `opencv-python-headless`
 package from PyPI does not include CUDA, so GPU users currently need a compatible
 custom OpenCV build. DirectML was evaluated for Windows but is not shipped yet:
 its preprocessing and output parity must be verified before it can safely
@@ -180,6 +189,8 @@ The build is stored under ignored `build/opencv-cuda` output and installs into
 the current `.venv`; it does not change PhotoSift's standard CPU release
 dependency. Re-running `uv sync --reinstall-package opencv-python-headless`
 restores the ordinary CPU wheel.
+See the [optional CUDA guide](docs/optional-cuda.md) before installing the large
+development toolchain or distributing a GPU-specific build.
 For repeatable large-library measurements and release qualification, see
 [Performance validation](docs/performance-validation.md).
 
@@ -358,6 +369,11 @@ Pushing a tag such as `v0.1.0` triggers
 [the release workflow](.github/workflows/release.yml), which builds on separate
 Windows and Linux runners, verifies model and licence hashes, runs tests and the
 public-safety audit, and attaches the resulting archives to the GitHub release.
+
+These official archives are CPU-first and do not require CUDA. The local CUDA
+build script is an optional developer feature, not a separate official release
+artifact. Do not describe a release as CUDA-enabled unless its platform-specific
+runtime has been built, tested, licensed, and packaged independently.
 
 ## Privacy, licences, and acknowledgements
 

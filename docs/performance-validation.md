@@ -50,3 +50,16 @@ synthetic data and have passed the public-safety check.
 
 These defaults favour predictable memory and disk use. The benchmark command
 accepts explicit worker limits for controlled experiments.
+
+## CPU baseline and optional CUDA
+
+Release qualification must always include the ordinary CPU package. CUDA is an
+optional NVIDIA acceleration path and must never be treated as a prerequisite
+or used to replace CPU correctness testing. A CUDA comparison should separately
+report model-inference time, total end-to-end time, VRAM use, driver/toolkit
+versions, and whether the run used a custom OpenCV build.
+
+The CUDA toolkit, cuDNN, compilers, and temporary OpenCV build output may consume
+several gigabytes. Those developer dependencies are not bundled in PhotoSift's
+normal Windows or Linux archives. GPU results therefore describe only an
+explicitly prepared test system, not expected performance for every user.
