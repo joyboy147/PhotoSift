@@ -128,7 +128,11 @@ unbounded worker set or exhaust storage, RAM, or VRAM.
   classifications are combined into one review table.
 - Completed image classifications stream into the review table during analysis;
   users can switch between the table and progress window while recording review
-  decisions. Reordering and completed-folder skipping remain planned.
+  decisions.
+- Users can move selected queue entries Up or Down. Completed entries are marked
+  `Done`, and skipping a folder requires an explicit `Skip / Include` choice.
+- PhotoSift does not silently skip a completed folder because proving it is
+  unchanged requires scanning it; normal reruns instead reuse cached inference.
 
 ### Progressive review
 

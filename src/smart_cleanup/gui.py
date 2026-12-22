@@ -118,6 +118,27 @@ def folder_display_name(value: str) -> str:
     return folder.name or str(folder)
 
 
+def move_queue_selection(
+    folders: list[Path], selected_indices: tuple[int, ...], direction: int
+) -> tuple[list[Path], tuple[int, ...]]:
+    """Move selected queue rows by one position while preserving their order."""
+    if direction not in {-1, 1}:
+        raise ValueError("direction must be -1 or 1")
+    moved = list(folders)
+    selected = set(selected_indices)
+    order = range(len(moved)) if direction < 0 else range(len(moved) - 1, -1, -1)
+    for index in order:
+        target = index + direction
+        if index not in selected or target < 0 or target >= len(moved):
+            continue
+        if target in selected:
+            continue
+        moved[index], moved[target] = moved[target], moved[index]
+        selected.remove(index)
+        selected.add(target)
+    return moved, tuple(sorted(selected))
+
+
 DUPLICATE_LINK_TAG = "duplicate_link"
 
 
@@ -172,6 +193,8 @@ class PhotoSiftApp:
         self.reference_var = tk.StringVar()
         self.cleanup_var = tk.StringVar()
         self._cleanup_folders: list[Path] = []
+        self._completed_cleanup_folders: set[Path] = set()
+        self._skipped_cleanup_folders: set[Path] = set()
         self.reference_name_var = tk.StringVar(value="No folder selected")
         self.cleanup_name_var = tk.StringVar(value="No folder selected")
         self.auto_organize_var = tk.BooleanVar(value=False)
@@ -685,6 +708,17 @@ class PhotoSiftApp:
         ttk.Button(
             queue_actions, text="Remove", command=self._remove_cleanup_folders
         ).pack(fill="x")
+        reorder_row = ttk.Frame(queue_actions)
+        reorder_row.pack(fill="x", pady=(5, 0))
+        ttk.Button(
+            reorder_row, text="Up", command=lambda: self._move_cleanup_folders(-1)
+        ).pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            reorder_row, text="Down", command=lambda: self._move_cleanup_folders(1)
+        ).pack(side="left", fill="x", expand=True, padx=(5, 0))
+        ttk.Button(
+            queue_actions, text="Skip / Include", command=self._toggle_cleanup_skip
+        ).pack(fill="x", pady=(5, 0))
         ttk.Button(
             queue_actions, text="Clear", command=self._clear_cleanup_folders
         ).pack(fill="x", pady=(5, 0))
@@ -1050,7 +1084,13 @@ class PhotoSiftApp:
     def _refresh_cleanup_queue(self, *, selected: Path | None = None) -> None:
         self.cleanup_queue_list.delete(0, "end")
         for folder in self._cleanup_folders:
-            self.cleanup_queue_list.insert("end", str(folder))
+            if folder in self._skipped_cleanup_folders:
+                state = "Skip"
+            elif folder in self._completed_cleanup_folders:
+                state = "Done"
+            else:
+                state = "Ready"
+            self.cleanup_queue_list.insert("end", f"[{state}] {folder}")
         if selected is None and self._cleanup_folders:
             selected = self._cleanup_folders[0]
         if selected is not None and selected in self._cleanup_folders:
@@ -1082,15 +1122,51 @@ class PhotoSiftApp:
         selected = set(int(index) for index in self.cleanup_queue_list.curselection())
         if not selected:
             return
+        removed = {
+            folder
+            for index, folder in enumerate(self._cleanup_folders)
+            if index in selected
+        }
         self._cleanup_folders = [
             folder
             for index, folder in enumerate(self._cleanup_folders)
             if index not in selected
         ]
+        self._completed_cleanup_folders.difference_update(removed)
+        self._skipped_cleanup_folders.difference_update(removed)
         self._refresh_cleanup_queue()
+
+    def _move_cleanup_folders(self, direction: int) -> None:
+        selected = tuple(int(index) for index in self.cleanup_queue_list.curselection())
+        if not selected:
+            return
+        self._cleanup_folders, moved_selection = move_queue_selection(
+            self._cleanup_folders, selected, direction
+        )
+        selected_folder = self._cleanup_folders[moved_selection[0]]
+        self._refresh_cleanup_queue(selected=selected_folder)
+        self.cleanup_queue_list.selection_clear(0, "end")
+        for index in moved_selection:
+            self.cleanup_queue_list.selection_set(index)
+
+    def _toggle_cleanup_skip(self) -> None:
+        selected = tuple(int(index) for index in self.cleanup_queue_list.curselection())
+        if not selected:
+            return
+        folders = {self._cleanup_folders[index] for index in selected}
+        should_skip = any(
+            folder not in self._skipped_cleanup_folders for folder in folders
+        )
+        if should_skip:
+            self._skipped_cleanup_folders.update(folders)
+        else:
+            self._skipped_cleanup_folders.difference_update(folders)
+        self._refresh_cleanup_queue(selected=self._cleanup_folders[selected[0]])
 
     def _clear_cleanup_folders(self) -> None:
         self._cleanup_folders.clear()
+        self._completed_cleanup_folders.clear()
+        self._skipped_cleanup_folders.clear()
         self._refresh_cleanup_queue()
 
     def _choose_auto_destination(self) -> None:
@@ -1356,13 +1432,20 @@ class PhotoSiftApp:
             self.cluster_preview.configure(image="", text=f"Preview unavailable:\n{error}")
 
     def _start_cleanup(self) -> None:
-        folders = tuple(self._cleanup_folders)
+        folders = tuple(
+            folder
+            for folder in self._cleanup_folders
+            if folder not in self._skipped_cleanup_folders
+        )
         if not folders:
             current = self.cleanup_var.get().strip()
             if current:
                 folders = (Path(current).expanduser().resolve(),)
         if not folders:
-            messagebox.showwarning("Cleanup folder required", "Add a cleanup folder.")
+            messagebox.showwarning(
+                "No folders to analyze",
+                "Add a cleanup folder or include at least one skipped folder.",
+            )
             return
         if self.auto_organize_var.get():
             destination = self.auto_destination_var.get().strip()
@@ -1397,12 +1480,32 @@ class PhotoSiftApp:
             return
         try:
             face_engine, content_engine, backend = self._cleanup_backend(threshold, min_size)
-        except (BackendUnavailableError, RuntimeError) as error:
+        except BackendUnavailableError as error:
+            if self._execution_mode() == "gpu" and messagebox.askyesno(
+                "GPU unavailable",
+                f"PhotoSift cannot use the GPU on this installation.\n\n{error}\n\n"
+                "Continue with CPU processing?",
+            ):
+                self.execution_mode_var.set("CPU")
+                try:
+                    face_engine, content_engine, backend = self._cleanup_backend(
+                        threshold, min_size
+                    )
+                except (BackendUnavailableError, RuntimeError) as cpu_error:
+                    messagebox.showerror("Processing mode unavailable", str(cpu_error))
+                    return
+            else:
+                if self._execution_mode() != "gpu":
+                    messagebox.showerror("Processing mode unavailable", str(error))
+                return
+        except RuntimeError as error:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
         self._progress_backend_var.set(f"Active backend: {backend.capabilities.label}")
         self._recommendations.clear()
         self._decisions.clear()
+        self._completed_cleanup_folders.difference_update(folders)
+        self._refresh_cleanup_queue(selected=folders[0])
         self._cleanup_base_status = f"Analyzing {len(folders)} queued folder(s)..."
         self.cleanup_status_var.set(self._cleanup_base_status)
 
@@ -1463,6 +1566,10 @@ class PhotoSiftApp:
         self._recommendations = {
             str(item.image.path): item for item in recommendations
         }
+        self._completed_cleanup_folders.update(
+            summary.result.root.resolve() for summary in summaries
+        )
+        self._refresh_cleanup_queue()
         self._decisions = DecisionStore(self.database_var.get().strip()).load(
             item.image for item in recommendations
         )

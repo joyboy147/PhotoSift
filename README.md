@@ -55,6 +55,10 @@ quotation classifications. A separate visual type—Photo-like, Document-like,
 Forwarded graphic, or Uncertain—helps you filter a large result set and apply a
 decision to the visible group with `Ctrl+A`.
 
+Queue entries can be reordered, removed, or explicitly skipped. Completed
+folders are marked `Done`; PhotoSift never assumes a folder is unchanged, while
+cached analysis avoids repeating expensive inference on unchanged images.
+
 ![Photo review interface](docs/screenshots/review.png)
 
 ### 3. Organize safely
