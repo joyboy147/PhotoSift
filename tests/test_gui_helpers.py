@@ -4,12 +4,24 @@ import unittest
 from pathlib import Path
 
 from smart_cleanup.faces import FaceMatch
-from smart_cleanup.gui import adaptive_window_size, format_bytes, recommendation_values
+from smart_cleanup.gui import (
+    adaptive_window_size,
+    folder_display_name,
+    format_bytes,
+    recommendation_values,
+)
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.models import ImageRecord
 
 
 class GuiHelperTests(unittest.TestCase):
+    def test_folder_display_name_hides_an_empty_technical_path(self) -> None:
+        self.assertEqual(folder_display_name(""), "No folder selected")
+        self.assertEqual(
+            folder_display_name("Pictures/WhatsApp Images"),
+            "WhatsApp Images",
+        )
+
     def test_formats_recommendation_for_table(self) -> None:
         image = ImageRecord(
             path=Path("/tmp/photo.jpg"),

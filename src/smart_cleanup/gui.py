@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import queue
+import subprocess
 import sys
 import threading
 import tkinter as tk
@@ -109,6 +110,14 @@ def format_bytes(value: int) -> str:
     raise AssertionError("unreachable")
 
 
+def folder_display_name(value: str) -> str:
+    """Return a friendly selected-folder name while keeping roots meaningful."""
+    if not value.strip():
+        return "No folder selected"
+    folder = Path(value).expanduser()
+    return folder.name or str(folder)
+
+
 DUPLICATE_LINK_TAG = "duplicate_link"
 
 
@@ -162,6 +171,8 @@ class PhotoSiftApp:
         self.database_var = tk.StringVar(value=str(Path("photosift.sqlite3").resolve()))
         self.reference_var = tk.StringVar()
         self.cleanup_var = tk.StringVar()
+        self.reference_name_var = tk.StringVar(value="No folder selected")
+        self.cleanup_name_var = tk.StringVar(value="No folder selected")
         self.person_label_var = tk.StringVar()
         self.cluster_status_var = tk.StringVar(value="Enrol a reference folder to begin.")
         self.cleanup_status_var = tk.StringVar(value="No cleanup analysis has run.")
@@ -511,16 +522,35 @@ class PhotoSiftApp:
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
         ttk.Label(controls, text="Reference folder").grid(row=0, column=0, sticky="w")
-        ttk.Entry(controls, textvariable=self.reference_var).grid(
-            row=0, column=1, sticky="ew", padx=8
-        )
-        ttk.Button(controls, text="Browse...", command=self._choose_reference).grid(
-            row=0, column=2
-        )
+        ttk.Label(
+            controls,
+            textvariable=self.reference_name_var,
+            font=("TkDefaultFont", 10, "bold"),
+        ).grid(row=0, column=1, sticky="w", padx=8)
         self.enroll_button = ttk.Button(
             controls, text="Find people", command=self._start_enrollment
         )
         self.enroll_button.grid(row=0, column=3, padx=(8, 0))
+        ttk.Label(controls, text="Location").grid(
+            row=1, column=0, sticky="w", pady=(7, 0)
+        )
+        ttk.Entry(
+            controls, textvariable=self.reference_var, state="readonly"
+        ).grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
+        ttk.Button(
+            controls, text="Choose folder…", command=self._choose_reference
+        ).grid(row=1, column=2, pady=(7, 0))
+        self.reference_open_button = ttk.Button(
+            controls,
+            text="Open folder",
+            command=lambda: self._open_selected_folder(
+                self.reference_var, "reference folder"
+            ),
+            state="disabled",
+        )
+        self.reference_open_button.grid(
+            row=1, column=3, padx=(8, 0), pady=(7, 0)
+        )
         controls.columnconfigure(1, weight=1)
 
         ttk.Label(tab, textvariable=self.cluster_status_var).pack(
@@ -604,16 +634,35 @@ class PhotoSiftApp:
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
         ttk.Label(controls, text="Cleanup folder").grid(row=0, column=0, sticky="w")
-        ttk.Entry(controls, textvariable=self.cleanup_var).grid(
-            row=0, column=1, sticky="ew", padx=8
-        )
-        ttk.Button(controls, text="Browse...", command=self._choose_cleanup).grid(
-            row=0, column=2
-        )
+        ttk.Label(
+            controls,
+            textvariable=self.cleanup_name_var,
+            font=("TkDefaultFont", 10, "bold"),
+        ).grid(row=0, column=1, sticky="w", padx=8)
         self.cleanup_button = ttk.Button(
             controls, text="Analyze photos", command=self._start_cleanup
         )
         self.cleanup_button.grid(row=0, column=3, padx=(8, 0))
+        ttk.Label(controls, text="Location").grid(
+            row=1, column=0, sticky="w", pady=(7, 0)
+        )
+        ttk.Entry(
+            controls, textvariable=self.cleanup_var, state="readonly"
+        ).grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
+        ttk.Button(
+            controls, text="Choose folder…", command=self._choose_cleanup
+        ).grid(row=1, column=2, pady=(7, 0))
+        self.cleanup_open_button = ttk.Button(
+            controls,
+            text="Open folder",
+            command=lambda: self._open_selected_folder(
+                self.cleanup_var, "cleanup folder"
+            ),
+            state="disabled",
+        )
+        self.cleanup_open_button.grid(
+            row=1, column=3, padx=(8, 0), pady=(7, 0)
+        )
         controls.columnconfigure(1, weight=1)
 
         summary_row = ttk.Frame(tab)
@@ -915,14 +964,50 @@ class PhotoSiftApp:
             self._refresh_clusters()
 
     def _choose_reference(self) -> None:
-        selected = filedialog.askdirectory(title="Select reference photo folder")
+        selected = filedialog.askdirectory(
+            title="Choose reference photo folder",
+            initialdir=self.reference_var.get().strip() or None,
+            mustexist=True,
+        )
         if selected:
             self.reference_var.set(selected)
+            self.reference_name_var.set(folder_display_name(selected))
+            self.reference_open_button.configure(state="normal")
 
     def _choose_cleanup(self) -> None:
-        selected = filedialog.askdirectory(title="Select folder to review")
+        selected = filedialog.askdirectory(
+            title="Choose photo folder to review",
+            initialdir=self.cleanup_var.get().strip() or None,
+            mustexist=True,
+        )
         if selected:
             self.cleanup_var.set(selected)
+            self.cleanup_name_var.set(folder_display_name(selected))
+            self.cleanup_open_button.configure(state="normal")
+
+    def _open_selected_folder(self, variable: tk.StringVar, label: str) -> None:
+        value = variable.get().strip()
+        folder = Path(value).expanduser()
+        if not value or not folder.is_dir():
+            messagebox.showwarning(
+                "Folder unavailable", f"Choose a valid {label} first."
+            )
+            return
+        try:
+            if sys.platform.startswith("win"):
+                command = ["explorer", str(folder)]
+            elif sys.platform == "darwin":
+                command = ["open", str(folder)]
+            else:
+                command = ["xdg-open", str(folder)]
+            subprocess.Popen(  # noqa: S603 - fixed executable and user-selected path
+                command,
+                start_new_session=True,
+            )
+        except OSError as error:
+            messagebox.showerror(
+                "Could not open folder", f"The file manager could not open it:\n{error}"
+            )
 
     def _face_settings(self) -> tuple[float, int]:
         try:

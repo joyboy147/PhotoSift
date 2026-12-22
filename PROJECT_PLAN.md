@@ -220,6 +220,10 @@ Weights and thresholds should be stored in configuration and refined with evalua
 6. Scan supported images and show progress, counts, and recoverable failures.
 7. Compare cleanup-folder faces against the confirmed protected clusters and calculate the remaining signals.
 
+Folder selection uses the operating system's native directory picker. The UI
+shows a friendly folder name and a read-only, copyable location with an Open
+folder action; ordinary users are never expected to type filesystem paths.
+
 ### 6.2 Review dashboard
 
 The dashboard should show:

@@ -139,12 +139,18 @@ uv run photosift-gui
 
 Then follow the three tabs:
 
-1. **People:** choose a Reference folder, select **Find people**, and protect the
-   detected people you care about.
-2. **Review:** choose a cleanup folder, select **Analyze photos**, and verify or
-   override the recommendations.
+1. **People:** select **Choose folder…** beside Reference folder, choose it in
+   your operating system's folder picker, select **Find people**, and protect
+   the detected people you care about.
+2. **Review:** use **Choose folder…** to select a cleanup folder, select
+   **Analyze photos**, and verify or override the recommendations.
 3. **Organize:** copy into review buckets first, or inspect a deletion plan when
    you are ready.
+
+Folder locations are displayed as read-only, copyable paths; users never need
+to type an address. **Open folder** launches the system file manager so the
+selection can be checked before analysis. All access remains local—choosing a
+folder does not upload it.
 
 During analysis and folder organization, PhotoSift shows the current stage,
 completed files and bytes, processing speed, an approximate remaining time, and
