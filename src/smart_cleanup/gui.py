@@ -655,7 +655,7 @@ class PhotoSiftApp:
 
     def _build_cleanup_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
-            tab, text="Review a photo folder", font=("TkDefaultFont", 14, "bold")
+            tab, text="Review photo folders", font=("TkDefaultFont", 14, "bold")
         ).pack(anchor="w")
         ttk.Label(
             tab,
@@ -1802,6 +1802,11 @@ class PhotoSiftApp:
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=16)
         frame.pack(fill="both", expand=True)
+        organize_roots = sorted(
+            {item.image.root.resolve() for item in self._recommendations.values()},
+            key=str,
+        )
+        multiple_sources = len(organize_roots) > 1
 
         # Pack the button row first so it always keeps its space at the bottom,
         # even when the content above is taller than the window.
@@ -1828,12 +1833,13 @@ class PhotoSiftApp:
             text="Where should the folders go?",
             font=("TkDefaultFont", 10, "bold"),
         ).pack(anchor="w")
-        layout_var = tk.StringVar(value="nested")
+        layout_var = tk.StringVar(value="external" if multiple_sources else "nested")
         ttk.Radiobutton(
             frame,
             text="Inside each existing folder (recommended)",
             variable=layout_var,
             value="nested",
+            state="disabled" if multiple_sources else "normal",
         ).pack(anchor="w", pady=(4, 0))
         ttk.Label(
             frame,
@@ -1845,6 +1851,7 @@ class PhotoSiftApp:
             text="One set of folders in the selected root",
             variable=layout_var,
             value="root",
+            state="disabled" if multiple_sources else "normal",
         ).pack(anchor="w", pady=(6, 0))
         ttk.Label(
             frame,
@@ -1857,6 +1864,17 @@ class PhotoSiftApp:
             variable=layout_var,
             value="external",
         ).pack(anchor="w", pady=(6, 0))
+        if multiple_sources:
+            ttk.Label(
+                frame,
+                text=(
+                    "A separate destination is required for a multi-folder queue "
+                    "so every source remains distinct."
+                ),
+                style="Status.TLabel",
+                wraplength=520,
+                justify="left",
+            ).pack(anchor="w", padx=(24, 0), pady=(3, 0))
         destination_var = tk.StringVar()
         destination_row = ttk.Frame(frame)
         destination_row.pack(fill="x", padx=(24, 0), pady=(4, 0))
@@ -1919,10 +1937,7 @@ class PhotoSiftApp:
             mode = mode_var.get()
             layout = layout_var.get()
             destination = destination_var.get().strip()
-            roots = sorted(
-                {item.image.root.resolve() for item in self._recommendations.values()},
-                key=str,
-            )
+            roots = organize_roots
             if len(roots) > 1 and layout != "external":
                 messagebox.showwarning(
                     "Separate destination required",
@@ -2149,6 +2164,13 @@ class PhotoSiftApp:
         folder = self.cleanup_var.get().strip()
         if not folder:
             messagebox.showwarning("Cleanup folder required", "Select a cleanup folder.")
+            return
+        roots = {item.image.root.resolve() for item in self._recommendations.values()}
+        if len(roots) > 1 and not messagebox.askyesno(
+            "One source folder at a time",
+            "Recycle-bin safety plans cover one source folder at a time. "
+            f"Continue with the currently selected folder?\n\n{folder}",
+        ):
             return
         database = self.database_var.get().strip()
 

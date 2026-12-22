@@ -10,12 +10,18 @@ from smart_cleanup.content import (
     ContentSignals,
     OpenCvTextGraphicEngine,
     classify_visual_type,
+    plausible_text_layout,
 )
 from smart_cleanup.content_store import ContentCache
 from smart_cleanup.paths import DEFAULT_TEXT_MODEL
 
 
 class ContentTests(unittest.TestCase):
+    def test_rejects_dense_cloud_of_tiny_false_text_regions(self) -> None:
+        self.assertFalse(plausible_text_layout(53, 0.06))
+        self.assertTrue(plausible_text_layout(8, 0.06))
+        self.assertTrue(plausible_text_layout(40, 0.16))
+
     def test_visual_types_separate_minor_text_documents_and_forwarded_graphics(self) -> None:
         self.assertEqual(
             classify_visual_type(ContentSignals(1, 0.004, 0.0, 0.92, False, False)),
