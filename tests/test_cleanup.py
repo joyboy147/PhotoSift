@@ -356,6 +356,34 @@ class CleanupTests(unittest.TestCase):
 
             self.assertEqual(summary.recommendations[0].category, "review")
 
+    def test_streams_completed_recommendations_during_analysis(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            Image.new("RGB", (20, 20), "green").save(cleanup / "first.png")
+            Image.new("RGB", (20, 20), "blue").save(cleanup / "second.png")
+            database = root / "state.sqlite3"
+            enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+            streamed = []
+
+            summary = analyse_cleanup_folder(
+                cleanup,
+                database,
+                ColorFaceEngine(),
+                result_callback=streamed.append,
+            )
+
+            self.assertEqual(len(streamed), 2)
+            self.assertEqual(
+                {item.image.path.name for item in streamed},
+                {item.image.path.name for item in summary.recommendations},
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

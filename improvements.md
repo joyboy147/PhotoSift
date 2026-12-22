@@ -126,8 +126,9 @@ unbounded worker set or exhaust storage, RAM, or VRAM.
 - Duplicate and parent/child-overlapping entries are rejected.
 - Queued folders are analysed sequentially with per-folder progress, and their
   classifications are combined into one review table.
-- Reordering, completed-folder skipping, and interactive review while the queue
-  is still running remain planned.
+- Completed image classifications stream into the review table during analysis;
+  users can switch between the table and progress window while recording review
+  decisions. Reordering and completed-folder skipping remain planned.
 
 ### Progressive review
 
@@ -181,6 +182,15 @@ progressive review. `Move` requires an additional explicit confirmation. The
 generated `delete` folder is only a review bucket; automatic organization must
 never permanently delete files or bypass the existing deletion plan,
 protected-person warning, hash revalidation, and recycle-bin safeguards.
+
+#### Initial implementation status (December 22, 2026)
+
+- Users may explicitly enable automatic organization and choose its destination
+  before analysis begins.
+- The choice is confirmed before processing, uses Copy, and starts only after
+  all queued folders complete successfully.
+- The generated `delete` directory remains a review bucket and no file is sent
+  to the recycle bin automatically.
 
 ## Where time is spent
 

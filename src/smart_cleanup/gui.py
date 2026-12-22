@@ -174,6 +174,8 @@ class PhotoSiftApp:
         self._cleanup_folders: list[Path] = []
         self.reference_name_var = tk.StringVar(value="No folder selected")
         self.cleanup_name_var = tk.StringVar(value="No folder selected")
+        self.auto_organize_var = tk.BooleanVar(value=False)
+        self.auto_destination_var = tk.StringVar()
         self.person_label_var = tk.StringVar()
         self.cluster_status_var = tk.StringVar(value="Enrol a reference folder to begin.")
         self.cleanup_status_var = tk.StringVar(value="No cleanup analysis has run.")
@@ -186,6 +188,9 @@ class PhotoSiftApp:
         self.execution_mode_var = tk.StringVar(value="Automatic")
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
         self._progress_queue: queue.Queue[ProgressUpdate] = queue.Queue()
+        self._partial_recommendation_queue: queue.Queue[ImageRecommendation] = (
+            queue.Queue()
+        )
         self._busy = False
         self._progress_dialog: tk.Toplevel | None = None
         self._progress_bar: ttk.Progressbar | None = None
@@ -200,6 +205,7 @@ class PhotoSiftApp:
         self._progress_eta_var = tk.StringVar()
         self._progress_backend_var = tk.StringVar(value="Active backend: CPU")
         self._progress_indeterminate = False
+        self._progress_hidden_for_review = False
         self._cluster_items: dict[str, SavedCluster] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
         self._duplicate_highlighted: list[str] = []
@@ -685,11 +691,33 @@ class PhotoSiftApp:
         self.cleanup_queue_list.bind(
             "<<ListboxSelect>>", self._select_cleanup_queue_item
         )
+        auto_row = ttk.Frame(controls)
+        auto_row.grid(row=3, column=1, columnspan=3, sticky="ew", padx=8, pady=(7, 0))
+        ttk.Checkbutton(
+            auto_row,
+            text="Automatically copy classifications after the queue finishes",
+            variable=self.auto_organize_var,
+        ).pack(side="left")
+        ttk.Entry(
+            auto_row, textvariable=self.auto_destination_var, state="readonly"
+        ).pack(side="left", fill="x", expand=True, padx=8)
+        ttk.Button(
+            auto_row,
+            text="Destination...",
+            command=self._choose_auto_destination,
+        ).pack(side="right")
         controls.columnconfigure(1, weight=1)
 
         summary_row = ttk.Frame(tab)
         summary_row.pack(fill="x", pady=(8, 6))
         ttk.Label(summary_row, textvariable=self.cleanup_status_var).pack(side="left")
+        self.show_progress_button = ttk.Button(
+            summary_row,
+            text="Show progress",
+            command=self._show_active_progress,
+            state="disabled",
+        )
+        self.show_progress_button.pack(side="left", padx=8)
         ttk.Label(summary_row, text="Classification").pack(side="right")
         category_filter = ttk.Combobox(
             summary_row,
@@ -1065,6 +1093,16 @@ class PhotoSiftApp:
         self._cleanup_folders.clear()
         self._refresh_cleanup_queue()
 
+    def _choose_auto_destination(self) -> None:
+        selected = filedialog.askdirectory(
+            title="Choose automatic organization destination",
+            initialdir=self.auto_destination_var.get().strip() or None,
+            mustexist=True,
+        )
+        if selected:
+            self.auto_destination_var.set(selected)
+            self.auto_organize_var.set(True)
+
     def _open_selected_folder(self, variable: tk.StringVar, label: str) -> None:
         value = variable.get().strip()
         folder = Path(value).expanduser()
@@ -1326,6 +1364,31 @@ class PhotoSiftApp:
         if not folders:
             messagebox.showwarning("Cleanup folder required", "Add a cleanup folder.")
             return
+        if self.auto_organize_var.get():
+            destination = self.auto_destination_var.get().strip()
+            if not destination:
+                messagebox.showwarning(
+                    "Destination required",
+                    "Choose a destination for automatic organization first.",
+                )
+                return
+            destination_path = Path(destination).expanduser().resolve()
+            if any(
+                destination_path == folder or folder in destination_path.parents
+                for folder in folders
+            ):
+                messagebox.showwarning(
+                    "Unsafe destination",
+                    "The automatic destination must not be inside a queued source folder.",
+                )
+                return
+            if not messagebox.askyesno(
+                "Confirm automatic organization",
+                "After all queued folders are analysed, automatically copy the "
+                "classifications into safe, review, and delete folders at:\n\n"
+                f"{destination}\n\nOriginal files will remain in place.",
+            ):
+                return
         database = self.database_var.get().strip()
         try:
             threshold, min_size = self._face_settings()
@@ -1378,6 +1441,7 @@ class PhotoSiftApp:
                         progress=folder_progress,
                         cancel_event=cancel_event,
                         pause_controller=pause_controller,
+                        result_callback=self._partial_recommendation_queue.put,
                     )
                 )
             return tuple(summaries)
@@ -1420,6 +1484,97 @@ class PhotoSiftApp:
             f"Folders {len(summaries)} | Backend {backends or 'unknown'}"
         )
         self.cleanup_status_var.set(self._cleanup_base_status)
+        self._render_cleanup()
+        self._update_decision_summary()
+        if self.auto_organize_var.get() and recommendations:
+            self.root.after_idle(self._start_automatic_organization)
+
+    def _start_automatic_organization(self) -> None:
+        destination = self.auto_destination_var.get().strip()
+        if not destination or not self._recommendations:
+            return
+        recommendations = tuple(self._recommendations.values())
+        decisions = dict(self._decisions)
+        roots = sorted(
+            {item.image.root.resolve() for item in recommendations}, key=str
+        )
+
+        def organize(progress, cancel_event, pause_controller):
+            completed = []
+            skipped = []
+            failed = []
+            cancelled = False
+            used_labels: set[str] = set()
+            for root in roots:
+                label = root.name or "source"
+                base_label = label
+                suffix = 2
+                while label.casefold() in used_labels:
+                    label = f"{base_label}-{suffix}"
+                    suffix += 1
+                used_labels.add(label.casefold())
+                group = tuple(
+                    item for item in recommendations if item.image.root.resolve() == root
+                )
+                result = segregate_recommendations(
+                    root,
+                    group,
+                    decisions,
+                    mode="copy",
+                    layout="external",
+                    destination_root=destination,
+                    source_prefix=label if len(roots) > 1 else None,
+                    visual_subfolders=True,
+                    progress=progress,
+                    cancel_event=cancel_event,
+                    pause_controller=pause_controller,
+                )
+                completed.extend(result.completed)
+                skipped.extend(result.skipped)
+                failed.extend(result.failed)
+                if result.cancelled:
+                    cancelled = True
+                    break
+            return SegregationResult(
+                mode="copy",
+                completed=tuple(completed),
+                skipped=tuple(skipped),
+                failed=tuple(failed),
+                cancelled=cancelled,
+            )
+
+        self._run_with_progress(
+            organize,
+            self._segregation_finished,
+            title="Organizing photos",
+            description=(
+                "PhotoSift is copying completed classifications to the chosen "
+                "destination. Original files remain in place."
+            ),
+        )
+
+    def _append_partial_recommendations(
+        self, items: tuple[ImageRecommendation, ...]
+    ) -> None:
+        if not items:
+            return
+        for item in items:
+            self._recommendations[str(item.image.path)] = item
+        self._decisions.update(
+            DecisionStore(self.database_var.get().strip()).load(
+                item.image for item in items
+            )
+        )
+        recommendations = tuple(self._recommendations.values())
+        important = sum(item.category == "important" for item in recommendations)
+        review = sum(item.category == "review" for item in recommendations)
+        deletion = sum(
+            item.category == "suggested_for_deletion" for item in recommendations
+        )
+        self._cleanup_base_status = (
+            f"Analysis in progress | Important {important} | Review {review} | "
+            f"Deletion {deletion} | Completed {len(recommendations)}"
+        )
         self._render_cleanup()
         self._update_decision_summary()
 
@@ -2043,6 +2198,9 @@ class PhotoSiftApp:
             self.segregate_button,
         ):
             button.configure(state=state)
+        self.show_progress_button.configure(
+            state="normal" if busy and self._progress_hidden_for_review else "disabled"
+        )
 
     def _open_progress_dialog(self, title: str, description: str) -> None:
         dialog = tk.Toplevel(self.root)
@@ -2070,6 +2228,13 @@ class PhotoSiftApp:
             button_row, text="Pause", command=self._toggle_progress_pause
         )
         pause_button.pack(side="right", padx=(0, 8))
+        review_button = ttk.Button(
+            button_row,
+            text="Review completed",
+            command=self._review_completed_during_analysis,
+            state="normal" if title == "Analyzing photos" else "disabled",
+        )
+        review_button.pack(side="left")
 
         ttk.Label(frame, text=title, font=("TkDefaultFont", 14, "bold")).pack(
             anchor="w"
@@ -2113,6 +2278,7 @@ class PhotoSiftApp:
         self._progress_cancel_button = cancel_button
         self._progress_pause_button = pause_button
         self._progress_estimator = ProgressEstimator()
+        self._progress_hidden_for_review = False
         self._progress_stage_var.set("Starting...")
         self._progress_count_var.set("Preparing local processing")
         self._progress_detail_var.set("")
@@ -2132,6 +2298,42 @@ class PhotoSiftApp:
             self._progress_cancel_button.configure(state="disabled")
         if self._progress_pause_button is not None:
             self._progress_pause_button.configure(state="disabled")
+
+    def _review_completed_during_analysis(self) -> None:
+        if not self._recommendations:
+            messagebox.showinfo(
+                "No completed images yet",
+                "PhotoSift has not completed an image classification yet.",
+                parent=self._progress_dialog,
+            )
+            return
+        if self._progress_dialog is None:
+            return
+        try:
+            self._progress_dialog.grab_release()
+        except tk.TclError:
+            pass
+        self._progress_dialog.withdraw()
+        self._progress_hidden_for_review = True
+        for button in (
+            self.keep_button,
+            self.review_button,
+            self.delete_select_button,
+            self.clear_decision_button,
+        ):
+            button.configure(state="normal")
+        self.show_progress_button.configure(state="normal")
+        self.notebook.select(1)
+        self.root.lift()
+
+    def _show_active_progress(self) -> None:
+        if self._progress_dialog is None:
+            return
+        self._progress_dialog.deiconify()
+        self._progress_dialog.lift()
+        self._progress_dialog.grab_set()
+        self._progress_hidden_for_review = False
+        self.show_progress_button.configure(state="disabled")
 
     def _toggle_progress_pause(self) -> None:
         controller = self._progress_pause_controller
@@ -2165,6 +2367,8 @@ class PhotoSiftApp:
         self._progress_pause_controller = None
         self._progress_estimator = None
         self._progress_indeterminate = False
+        self._progress_hidden_for_review = False
+        self.show_progress_button.configure(state="disabled")
 
     def _display_progress(self, update: ProgressUpdate) -> None:
         if self._progress_dialog is None or self._progress_bar is None:
@@ -2280,6 +2484,13 @@ class PhotoSiftApp:
                 self._display_progress(self._progress_queue.get_nowait())
         except queue.Empty:
             pass
+        partial: list[ImageRecommendation] = []
+        try:
+            while True:
+                partial.append(self._partial_recommendation_queue.get_nowait())
+        except queue.Empty:
+            if partial:
+                self._append_partial_recommendations(tuple(partial))
         try:
             while True:
                 succeeded, value, callback = self._work_queue.get_nowait()

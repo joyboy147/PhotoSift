@@ -50,8 +50,7 @@ person; ignoring a group never deletes its photos.
 ### 2. Review classifications
 
 Add one or more cleanup folders to the queue, inspect the reason behind each
-classification, and
-override it when needed. Protected-person matches take priority over meme or
+classification, and override it when needed. Protected-person matches take priority over meme or
 quotation classifications. A separate visual type—Photo-like, Document-like,
 Forwarded graphic, or Uncertain—helps you filter a large result set and apply a
 decision to the visible group with `Ctrl+A`.
@@ -66,6 +65,11 @@ optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
 subfolders inside each decision folder. Alternatively, run a fresh deletion
 safety audit before sending explicitly selected files to the recycle bin. Copy
 mode is recommended for the first run.
+
+For a hands-off first pass, explicitly enable automatic organization and choose
+a destination before analysis. PhotoSift copies classifications only after the
+complete folder queue finishes; originals remain untouched and `delete` is
+still a review folder, not permanent deletion.
 
 ![Photo organization interface](docs/screenshots/organize.png)
 

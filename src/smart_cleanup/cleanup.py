@@ -146,6 +146,7 @@ def analyse_cleanup_folder(
     backend: AnalysisBackend | None = None,
     scan_workers: int | None = None,
     performance_recorder: PerformanceRecorder | None = None,
+    result_callback: Callable[[ImageRecommendation], None] | None = None,
 ) -> CleanupSummary:
     if not -1.0 <= match_threshold <= 1.0:
         raise ValueError("match threshold must be between -1 and 1")
@@ -352,8 +353,7 @@ def analyse_cleanup_folder(
             "uncertain": "Visual type: Uncertain (borderline or incomplete text evidence)",
         }[visual_type]
 
-        recommendations.append(
-            ImageRecommendation(
+        recommendation = ImageRecommendation(
                 image=image,
                 category=category,
                 face_count=len(observations),
@@ -366,7 +366,9 @@ def analyse_cleanup_folder(
                 ),
                 visual_type=visual_type,
             )
-        )
+        recommendations.append(recommendation)
+        if result_callback is not None:
+            result_callback(recommendation)
         processed_bytes += image.size_bytes
         if progress is not None:
             progress(
