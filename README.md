@@ -400,7 +400,7 @@ uv run python scripts/check_release_assets.py
 uv run --with pyinstaller pyinstaller PhotoSift.spec --clean --noconfirm
 ```
 
-Pushing a tag such as `v0.1.0` triggers
+Pushing a tag such as `v0.2.0` triggers
 [the release workflow](.github/workflows/release.yml), which builds on separate
 Windows and Linux runners, verifies model and licence hashes, runs tests and the
 public-safety audit, and attaches the resulting archives to the GitHub release.
