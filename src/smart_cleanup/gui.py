@@ -13,7 +13,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-from smart_cleanup.cleanup import CleanupSummary, ImageRecommendation, analyse_cleanup_folder
+from smart_cleanup.cleanup import CleanupPolicy, CleanupSummary, ImageRecommendation, analyse_cleanup_folder
 from smart_cleanup.backends import (
     AutomaticFallbackBackend,
     BackendUnavailableError,
@@ -206,6 +206,10 @@ class PhotoSiftApp:
         self._cleanup_base_status = "No cleanup analysis has run."
         self.category_filter_var = tk.StringVar(value="All")
         self.visual_filter_var = tk.StringVar(value="All")
+        self.keep_photo_like_var = tk.BooleanVar(value=False)
+        self.unmarked_only_var = tk.BooleanVar(value=False)
+        self.deletion_for_forwards_var = tk.BooleanVar(value=True)
+        self.deletion_for_duplicates_var = tk.BooleanVar(value=True)
         self.face_threshold_var = tk.DoubleVar(value=0.92)
         self.min_face_size_var = tk.IntVar(value=16)
         self.theme_var = tk.StringVar(value=label_for(DARK))
@@ -745,6 +749,16 @@ class PhotoSiftApp:
         ).pack(side="right")
         controls.columnconfigure(1, weight=1)
 
+        policy_row = ttk.Frame(tab)
+        policy_row.pack(fill="x", pady=(6, 0))
+        for label, variable in (
+            ("Keep photo-like images", self.keep_photo_like_var),
+            ("Forwards to Deletion", self.deletion_for_forwards_var),
+            ("Exact duplicates to Deletion", self.deletion_for_duplicates_var),
+        ):
+            ttk.Checkbutton(policy_row, text=label, variable=variable).pack(
+                side="left", padx=(0, 8)
+            )
         summary_row = ttk.Frame(tab)
         summary_row.pack(fill="x", pady=(8, 6))
         ttk.Label(summary_row, textvariable=self.cleanup_status_var).pack(side="left")
@@ -913,6 +927,13 @@ class PhotoSiftApp:
             decision_row, text="Clear decision", command=self._clear_cleanup_decision
         )
         self.clear_decision_button.pack(side="left", padx=8)
+        ttk.Button(
+            decision_row, text="Select visible batch", command=self._select_visible_batch
+        ).pack(side="left")
+        ttk.Checkbutton(
+            decision_row, text="Unmarked only", variable=self.unmarked_only_var,
+            command=self._render_cleanup,
+        ).pack(side="left", padx=(8, 0))
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
 
@@ -1440,6 +1461,11 @@ class PhotoSiftApp:
             self.cluster_preview.configure(image="", text=f"Preview unavailable:\n{error}")
 
     def _start_cleanup(self) -> None:
+        policy = CleanupPolicy(
+            keep_photo_like=self.keep_photo_like_var.get(),
+            deletion_for_forwards=self.deletion_for_forwards_var.get(),
+            deletion_for_duplicates=self.deletion_for_duplicates_var.get(),
+        )
         folders = tuple(
             folder
             for folder in self._cleanup_folders
@@ -1553,6 +1579,7 @@ class PhotoSiftApp:
                         cancel_event=cancel_event,
                         pause_controller=pause_controller,
                         result_callback=self._partial_recommendation_queue.put,
+                        policy=policy,
                     )
                 )
             return tuple(summaries)
@@ -1714,6 +1741,8 @@ class PhotoSiftApp:
             "Uncertain": "uncertain",
         }.get(self.visual_filter_var.get(), "all")
         for path, item in sorted(self._recommendations.items()):
+            if self.unmarked_only_var.get() and item.image.path in self._decisions:
+                continue
             if selected_filter != "all" and item.category != selected_filter:
                 continue
             if selected_visual != "all" and item.visual_type != selected_visual:
@@ -1737,6 +1766,9 @@ class PhotoSiftApp:
         self.cleanup_tree.yview_moveto(scroll_position)
         self.cleanup_tree.xview_moveto(horizontal_position)
 
+    def _select_visible_batch(self) -> None:
+        self.cleanup_tree.selection_set(self.cleanup_tree.get_children())
+
     def _selected_recommendations(self) -> list[ImageRecommendation]:
         return [
             self._recommendations[item_id]
@@ -1750,7 +1782,10 @@ class PhotoSiftApp:
             messagebox.showwarning("Select images", "Select one or more images first.")
             return
         if decision == "delete":
-            important = [item for item in selected if item.category == "important"]
+            important = [
+                item for item in selected
+                if item.best_match is not None and item.best_match.is_confident
+            ]
             if important and not messagebox.askyesno(
                 "Protected-person warning",
                 f"{len(important)} selected image(s) contain a confident protected-person "

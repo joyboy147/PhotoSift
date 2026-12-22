@@ -39,6 +39,13 @@ RecommendationCategory = Literal[
 
 
 @dataclass(frozen=True, slots=True)
+class CleanupPolicy:
+    keep_photo_like: bool = False
+    deletion_for_forwards: bool = True
+    deletion_for_duplicates: bool = True
+
+
+@dataclass(frozen=True, slots=True)
 class ImageRecommendation:
     image: ImageRecord
     category: RecommendationCategory
@@ -147,6 +154,7 @@ def analyse_cleanup_folder(
     scan_workers: int | None = None,
     performance_recorder: PerformanceRecorder | None = None,
     result_callback: Callable[[ImageRecommendation], None] | None = None,
+    policy: CleanupPolicy = CleanupPolicy(),
 ) -> CleanupSummary:
     if not -1.0 <= match_threshold <= 1.0:
         raise ValueError("match threshold must be between -1 and 1")
@@ -327,12 +335,27 @@ def analyse_cleanup_folder(
                 else ("No face detected, which is unreliable in poor lighting",)
             )
         elif content_signals is not None and content_signals.likely_text_graphic:
-            category = "suggested_for_deletion"
+            category = (
+                "suggested_for_deletion"
+                if policy.deletion_for_forwards and not observations
+                else "review"
+            )
             reasons = (
-                "Likely quotation or meme based on high-confidence text layout",
+                "Likely quotation or meme based on high-confidence text layout"
+                if category == "suggested_for_deletion"
+                else "Forwarded-looking image requires review under this policy or because a face was detected",
                 f"Detected text regions: {content_signals.text_region_count}",
                 f"Text area: {content_signals.text_area_ratio:.1%}",
             )
+        elif (
+            policy.keep_photo_like
+            and visual_type == "photo_like"
+            and content_signals is not None
+            and content_signals.text_region_count <= 1
+            and content_signals.text_area_ratio <= 0.01
+        ):
+            category = "important"
+            reasons = ("Kept by the photo-like image policy; little or no text detected",)
         elif observations:
             category = "review"
             if best_match is None:
@@ -420,7 +443,11 @@ def analyse_cleanup_folder(
                 prior = recommendations[index]
                 recommendations[index] = replace(
                     prior,
-                    category="suggested_for_deletion",
+                    category=(
+                        "suggested_for_deletion"
+                        if policy.deletion_for_duplicates
+                        else prior.category
+                    ),
                     duplicate_of=keeper.path,
                     reasons=prior.reasons + (
                         "Exact duplicate",

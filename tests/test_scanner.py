@@ -97,6 +97,8 @@ class ScannerTests(unittest.TestCase):
                 self.root,
                 progress=progress,
                 cancel_event=cancel_event,
+                workers=1,
+                max_in_flight=3,
             )
 
         self.assertEqual(updates[0].stage, "Discovering images")

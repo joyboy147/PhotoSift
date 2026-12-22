@@ -35,6 +35,25 @@ the CPU or storage device rather than the GPU.
 
 ## Stable-release improvement priorities (December 22, 2026)
 
+### Reduce individual review work
+
+- Let users choose whether exact duplicates and strong forwarded-text graphics
+  belong in Deletion. Keep screenshots available for batch review until there
+  is reliable evidence to distinguish them from documents and ordinary photos.
+- Offer an opt-in policy to keep photo-like images with no meaningful text
+  evidence, including photos without a protected-person match.
+- Let users filter Review by visual type and apply a decision to the visible
+  batch. Keep document-like and uncertain items separate from the photo batch.
+- Compare the same labeled collection with and without these options. Report
+  both the remaining Review count and wanted images classified as Deletion.
+
+The first implementation adds the three policy controls to Review, plus
+`Select visible batch` and `Unmarked only` for working through visual-type groups.
+A 12-image synthetic integration test with simulated face and text outputs
+reduced Review from 10 to 2 with the photo-like policy enabled. Zero wanted
+images were classified as Deletion in that fixture. Real-library accuracy and
+separate screenshot detection still need validation.
+
 Feedback from real use on large folders identified the following priorities.
 These are planned improvements unless an implementation status below explicitly
 says otherwise.

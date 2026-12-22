@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.cleanup import analyse_cleanup_folder
+from smart_cleanup.cleanup import CleanupPolicy, analyse_cleanup_folder
 from smart_cleanup.database import connect_database
 from smart_cleanup.enrollment import enroll_reference_folder
 from smart_cleanup.faces import FaceObservation
@@ -56,6 +56,52 @@ class FailingFaceEngine(ColorFaceEngine):
 
 
 class CleanupTests(unittest.TestCase):
+    def test_cleanup_policy_reduces_review_on_a_labeled_collection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (20, 20), "red").save(reference / "family.png")
+            database = root / "state.sqlite3"
+            engine = ColorFaceEngine()
+            enrollment = enroll_reference_folder(reference, database, engine)
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+            for index in range(8):
+                Image.new("RGB", (20, 20), (110 + index, 145, 165)).save(
+                    cleanup / f"photo-{index}.png"
+                )
+            for name, color in (
+                ("family.png", "red"),
+                ("document.png", "white"),
+                ("quote.png", "green"),
+                ("face-quote.png", "blue"),
+            ):
+                Image.new("RGB", (20, 20), color).save(cleanup / name)
+
+            def run(policy: CleanupPolicy):
+                return analyse_cleanup_folder(
+                    cleanup, database, engine, content_engine=FakeContentEngine(),
+                    policy=policy, scan_workers=1,
+                )
+
+            baseline = run(CleanupPolicy())
+            reduced = run(CleanupPolicy(keep_photo_like=True))
+            self.assertEqual(baseline.count("review"), 10)
+            self.assertEqual(reduced.count("review"), 2)
+            unwanted = {"quote.png"}
+            self.assertEqual(
+                {item.image.path.name for item in reduced.recommendations
+                 if item.category == "suggested_for_deletion"},
+                unwanted,
+            )
+            (cleanup / "photo-copy.png").write_bytes(
+                (cleanup / "photo-0.png").read_bytes()
+            )
+            conservative = run(CleanupPolicy(True, False, False))
+            self.assertEqual(conservative.count("suggested_for_deletion"), 0)
+
     def test_cancelled_analysis_resumes_from_per_image_face_cache(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
