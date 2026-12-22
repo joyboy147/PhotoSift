@@ -4,11 +4,11 @@ PhotoSift separates **what an image looks like** from **what the user wants to
 do with it**. The visual type is an organization aid; Important, Review, and
 Delete remain the review decision.
 
-| Visual type | Meaning | Normal recommendation |
+| Visual type | Meaning | Normal classification |
 | --- | --- | --- |
 | Photo-like | No text or only minor dates, watermarks, labels, or signs | Existing face and safety rules decide |
 | Document-like | Notes, slides, boards, receipts, forms, certificates, or structured pages | Review unless a stronger rule applies |
-| Forwarded graphic | Prominent high-confidence meme, quotation, greeting, or promotional text layout | Delete suggestion when no protection rule applies |
+| Forwarded graphic | Prominent high-confidence meme, quotation, greeting, or promotional text layout | Deletion when no protection rule applies |
 | Uncertain | Borderline text evidence or incomplete analysis | Review |
 
 ## Priority rules

@@ -103,10 +103,10 @@ def adaptive_window_size(screen_width: int, screen_height: int) -> tuple[int, in
 
 def format_bytes(value: int) -> str:
     amount = float(value)
-    for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
-        if amount < 1024 or unit == "TiB":
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if amount < 1000 or unit == "TB":
             return f"{amount:.1f} {unit}"
-        amount /= 1024
+        amount /= 1000
     raise AssertionError("unreachable")
 
 
@@ -128,7 +128,7 @@ def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
     category = {
         "important": "Important",
         "review": "Review",
-        "suggested_for_deletion": "Delete",
+        "suggested_for_deletion": "Deletion",
     }.get(item.category, item.category.replace("_", " ").title())
     visual_type = {
         "photo_like": "Photo-like",
@@ -171,11 +171,13 @@ class PhotoSiftApp:
         self.database_var = tk.StringVar(value=str(Path("photosift.sqlite3").resolve()))
         self.reference_var = tk.StringVar()
         self.cleanup_var = tk.StringVar()
+        self._cleanup_folders: list[Path] = []
         self.reference_name_var = tk.StringVar(value="No folder selected")
         self.cleanup_name_var = tk.StringVar(value="No folder selected")
         self.person_label_var = tk.StringVar()
         self.cluster_status_var = tk.StringVar(value="Enrol a reference folder to begin.")
         self.cleanup_status_var = tk.StringVar(value="No cleanup analysis has run.")
+        self._cleanup_base_status = "No cleanup analysis has run."
         self.category_filter_var = tk.StringVar(value="All")
         self.visual_filter_var = tk.StringVar(value="All")
         self.face_threshold_var = tk.DoubleVar(value=0.92)
@@ -628,12 +630,12 @@ class PhotoSiftApp:
         ).pack(anchor="w")
         ttk.Label(
             tab,
-            text="PhotoSift recommends a category; you remain in control of every decision.",
+            text="PhotoSift classifies each image; you remain in control of every decision.",
             style="Status.TLabel",
         ).pack(fill="x", anchor="w", pady=(2, 10))
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
-        ttk.Label(controls, text="Cleanup folder").grid(row=0, column=0, sticky="w")
+        ttk.Label(controls, text="Folder queue").grid(row=0, column=0, sticky="w")
         ttk.Label(
             controls,
             textvariable=self.cleanup_name_var,
@@ -643,14 +645,14 @@ class PhotoSiftApp:
             controls, text="Analyze photos", command=self._start_cleanup
         )
         self.cleanup_button.grid(row=0, column=3, padx=(8, 0))
-        ttk.Label(controls, text="Location").grid(
+        ttk.Label(controls, text="Current folder").grid(
             row=1, column=0, sticky="w", pady=(7, 0)
         )
         ttk.Entry(
             controls, textvariable=self.cleanup_var, state="readonly"
         ).grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
         ttk.Button(
-            controls, text="Choose folder...", command=self._choose_cleanup
+            controls, text="Add folder...", command=self._choose_cleanup
         ).grid(row=1, column=2, pady=(7, 0))
         self.cleanup_open_button = ttk.Button(
             controls,
@@ -663,16 +665,36 @@ class PhotoSiftApp:
         self.cleanup_open_button.grid(
             row=1, column=3, padx=(8, 0), pady=(7, 0)
         )
+        self.cleanup_queue_list = tk.Listbox(
+            controls,
+            height=3,
+            exportselection=False,
+            selectmode="extended",
+        )
+        self.cleanup_queue_list.grid(
+            row=2, column=1, columnspan=2, sticky="ew", padx=8, pady=(7, 0)
+        )
+        queue_actions = ttk.Frame(controls)
+        queue_actions.grid(row=2, column=3, sticky="n", padx=(8, 0), pady=(7, 0))
+        ttk.Button(
+            queue_actions, text="Remove", command=self._remove_cleanup_folders
+        ).pack(fill="x")
+        ttk.Button(
+            queue_actions, text="Clear", command=self._clear_cleanup_folders
+        ).pack(fill="x", pady=(5, 0))
+        self.cleanup_queue_list.bind(
+            "<<ListboxSelect>>", self._select_cleanup_queue_item
+        )
         controls.columnconfigure(1, weight=1)
 
         summary_row = ttk.Frame(tab)
         summary_row.pack(fill="x", pady=(8, 6))
         ttk.Label(summary_row, textvariable=self.cleanup_status_var).pack(side="left")
-        ttk.Label(summary_row, text="Recommendation").pack(side="right")
+        ttk.Label(summary_row, text="Classification").pack(side="right")
         category_filter = ttk.Combobox(
             summary_row,
             textvariable=self.category_filter_var,
-            values=("All", "Important", "Review", "Delete"),
+            values=("All", "Important", "Review", "Deletion"),
             state="readonly",
             width=24,
         )
@@ -719,7 +741,7 @@ class PhotoSiftApp:
             show="headings",
             selectmode="extended",
         )
-        self.cleanup_tree.heading("category", text="Recommendation")
+        self.cleanup_tree.heading("category", text="Classification")
         self.cleanup_tree.heading("decision", text="Your decision")
         self.cleanup_tree.heading("visual_type", text="Visual type")
         self.cleanup_tree.heading("file", text="File")
@@ -981,9 +1003,67 @@ class PhotoSiftApp:
             mustexist=True,
         )
         if selected:
-            self.cleanup_var.set(selected)
-            self.cleanup_name_var.set(folder_display_name(selected))
+            folder = Path(selected).expanduser().resolve()
+            for queued in self._cleanup_folders:
+                if folder == queued:
+                    self._refresh_cleanup_queue(selected=folder)
+                    return
+                if folder in queued.parents or queued in folder.parents:
+                    messagebox.showwarning(
+                        "Overlapping folders",
+                        "That folder overlaps a folder already in the queue. "
+                        "Choose only the parent or the nested folder to avoid analyzing "
+                        "the same photos twice.",
+                    )
+                    return
+            self._cleanup_folders.append(folder)
+            self._refresh_cleanup_queue(selected=folder)
+
+    def _refresh_cleanup_queue(self, *, selected: Path | None = None) -> None:
+        self.cleanup_queue_list.delete(0, "end")
+        for folder in self._cleanup_folders:
+            self.cleanup_queue_list.insert("end", str(folder))
+        if selected is None and self._cleanup_folders:
+            selected = self._cleanup_folders[0]
+        if selected is not None and selected in self._cleanup_folders:
+            index = self._cleanup_folders.index(selected)
+            self.cleanup_queue_list.selection_set(index)
+            self.cleanup_queue_list.see(index)
+            self.cleanup_var.set(str(selected))
+            count = len(self._cleanup_folders)
+            self.cleanup_name_var.set(
+                folder_display_name(str(selected))
+                if count == 1
+                else f"{count} folders queued"
+            )
             self.cleanup_open_button.configure(state="normal")
+        else:
+            self.cleanup_var.set("")
+            self.cleanup_name_var.set("No folder selected")
+            self.cleanup_open_button.configure(state="disabled")
+
+    def _select_cleanup_queue_item(self, _event: object | None = None) -> None:
+        selection = self.cleanup_queue_list.curselection()
+        if not selection:
+            return
+        folder = self._cleanup_folders[int(selection[0])]
+        self.cleanup_var.set(str(folder))
+        self.cleanup_open_button.configure(state="normal")
+
+    def _remove_cleanup_folders(self) -> None:
+        selected = set(int(index) for index in self.cleanup_queue_list.curselection())
+        if not selected:
+            return
+        self._cleanup_folders = [
+            folder
+            for index, folder in enumerate(self._cleanup_folders)
+            if index not in selected
+        ]
+        self._refresh_cleanup_queue()
+
+    def _clear_cleanup_folders(self) -> None:
+        self._cleanup_folders.clear()
+        self._refresh_cleanup_queue()
 
     def _open_selected_folder(self, variable: tk.StringVar, label: str) -> None:
         value = variable.get().strip()
@@ -1087,7 +1167,23 @@ class PhotoSiftApp:
             return
         try:
             face_engine = self._face_engine(threshold, min_size)
-        except (BackendUnavailableError, RuntimeError) as error:
+        except BackendUnavailableError as error:
+            if self._execution_mode() == "gpu" and messagebox.askyesno(
+                "GPU unavailable",
+                f"PhotoSift cannot use the GPU on this installation.\n\n{error}\n\n"
+                "Continue with CPU processing?",
+            ):
+                self.execution_mode_var.set("CPU")
+                try:
+                    face_engine, content_engine, backend = self._cleanup_backend(
+                        threshold, min_size
+                    )
+                except (BackendUnavailableError, RuntimeError) as cpu_error:
+                    messagebox.showerror("Processing mode unavailable", str(cpu_error))
+                    return
+            else:
+                return
+        except RuntimeError as error:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
         self.cluster_status_var.set("Analyzing reference faces...")
@@ -1222,9 +1318,13 @@ class PhotoSiftApp:
             self.cluster_preview.configure(image="", text=f"Preview unavailable:\n{error}")
 
     def _start_cleanup(self) -> None:
-        folder = self.cleanup_var.get().strip()
-        if not folder:
-            messagebox.showwarning("Cleanup folder required", "Select a cleanup folder.")
+        folders = tuple(self._cleanup_folders)
+        if not folders:
+            current = self.cleanup_var.get().strip()
+            if current:
+                folders = (Path(current).expanduser().resolve(),)
+        if not folders:
+            messagebox.showwarning("Cleanup folder required", "Add a cleanup folder.")
             return
         database = self.database_var.get().strip()
         try:
@@ -1238,39 +1338,88 @@ class PhotoSiftApp:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
         self._progress_backend_var.set(f"Active backend: {backend.capabilities.label}")
-        self.cleanup_status_var.set("Matching cleanup images against protected people...")
+        self._recommendations.clear()
+        self._decisions.clear()
+        self._cleanup_base_status = f"Analyzing {len(folders)} queued folder(s)..."
+        self.cleanup_status_var.set(self._cleanup_base_status)
+
+        def analyse_queue(progress, cancel_event, pause_controller):
+            summaries: list[CleanupSummary] = []
+            for index, folder in enumerate(folders, 1):
+                if cancel_event.is_set():
+                    break
+
+                def folder_progress(update: ProgressUpdate) -> None:
+                    progress(
+                        ProgressUpdate(
+                            stage=f"Folder {index} of {len(folders)}: {update.stage}",
+                            completed=update.completed,
+                            total=update.total,
+                            processed_bytes=update.processed_bytes,
+                            total_bytes=update.total_bytes,
+                            succeeded=update.succeeded,
+                            skipped=update.skipped,
+                            failed=update.failed,
+                            detail=(
+                                f"{folder.name}: {update.detail}"
+                                if update.detail
+                                else folder.name
+                            ),
+                        )
+                    )
+
+                summaries.append(
+                    analyse_cleanup_folder(
+                        folder,
+                        database,
+                        face_engine,
+                        content_engine=content_engine,
+                        backend=backend,
+                        progress=folder_progress,
+                        cancel_event=cancel_event,
+                        pause_controller=pause_controller,
+                    )
+                )
+            return tuple(summaries)
+
         self._run_with_progress(
-            lambda progress, cancel_event, pause_controller: analyse_cleanup_folder(
-                folder,
-                database,
-                face_engine,
-                content_engine=content_engine,
-                backend=backend,
-                progress=progress,
-                cancel_event=cancel_event,
-                pause_controller=pause_controller,
-            ),
-            self._cleanup_finished,
+            analyse_queue,
+            self._cleanup_queue_finished,
             title="Analyzing photos",
             description=(
-                "PhotoSift is scanning and analyzing this folder locally. "
+                "PhotoSift is scanning and analyzing the queued folders locally. "
                 "You can cancel safely between images."
             ),
         )
 
-    def _cleanup_finished(self, summary: CleanupSummary) -> None:
+    def _cleanup_queue_finished(self, summaries: tuple[CleanupSummary, ...]) -> None:
+        recommendations = tuple(
+            item for summary in summaries for item in summary.recommendations
+        )
         self._recommendations = {
-            str(item.image.path): item for item in summary.recommendations
+            str(item.image.path): item for item in recommendations
         }
         self._decisions = DecisionStore(self.database_var.get().strip()).load(
-            item.image for item in summary.recommendations
+            item.image for item in recommendations
         )
-        self.cleanup_status_var.set(
-            f"Important {summary.count('important')} | Review {summary.count('review')} | "
-            f"Suggested {summary.count('suggested_for_deletion')} "
-            f"({format_bytes(summary.suggested_deletion_bytes)}) | "
-            f"Cached {summary.cached_images} | Backend {summary.backend_id}"
+        important = sum(item.category == "important" for item in recommendations)
+        review = sum(item.category == "review" for item in recommendations)
+        deletion = sum(
+            item.category == "suggested_for_deletion" for item in recommendations
         )
+        deletion_bytes = sum(
+            item.image.size_bytes
+            for item in recommendations
+            if item.category == "suggested_for_deletion"
+        )
+        cached = sum(summary.cached_images for summary in summaries)
+        backends = ", ".join(sorted({summary.backend_id for summary in summaries}))
+        self._cleanup_base_status = (
+            f"Important {important} | Review {review} | Deletion {deletion} "
+            f"({format_bytes(deletion_bytes)}) | Cached {cached} | "
+            f"Folders {len(summaries)} | Backend {backends or 'unknown'}"
+        )
+        self.cleanup_status_var.set(self._cleanup_base_status)
         self._render_cleanup()
         self._update_decision_summary()
 
@@ -1285,7 +1434,7 @@ class PhotoSiftApp:
             "All": "all",
             "Important": "important",
             "Review": "review",
-            "Delete": "suggested_for_deletion",
+            "Deletion": "suggested_for_deletion",
         }.get(self.category_filter_var.get(), "all")
         selected_visual = {
             "All": "all",
@@ -1366,15 +1515,16 @@ class PhotoSiftApp:
         self._update_decision_summary()
 
     def _update_decision_summary(self) -> None:
-        selected = [
+        marked_delete = [
             item
             for item in self._recommendations.values()
             if self._decisions.get(item.image.path) == "delete"
         ]
-        total = sum(item.image.size_bytes for item in selected)
-        current = self.cleanup_status_var.get().split(" | Selected", maxsplit=1)[0]
+        total = sum(item.image.size_bytes for item in marked_delete)
+        highlighted = len(self._selected_recommendations())
         self.cleanup_status_var.set(
-            f"{current} | Selected {len(selected)} ({format_bytes(total)})"
+            f"{self._cleanup_base_status} | Highlighted {highlighted} | "
+            f"Marked Delete {len(marked_delete)} ({format_bytes(total)})"
         )
 
     def _show_segregation_dialog(self) -> None:
@@ -1402,9 +1552,9 @@ class PhotoSiftApp:
         ttk.Label(
             frame,
             text=(
-                "Your Important/Review/Delete decisions override the app's recommendation. "
+                "Your Important/Review/Delete decisions override the app's classification. "
                 "Unmarked Important images go to safe; uncertain images go to review; "
-                "deletion suggestions go to delete. Existing folders are reused and "
+                "Deletion images go to delete. Existing folders are reused and "
                 "existing files are never overwritten. The delete folder is only a review "
                 "bucket - it does not permanently delete anything."
             ),
@@ -1439,6 +1589,33 @@ class PhotoSiftApp:
             text="Album/Trip/photo.jpg  ->  safe/Album/Trip/photo.jpg",
             style="Status.TLabel",
         ).pack(anchor="w", padx=(24, 0))
+        ttk.Radiobutton(
+            frame,
+            text="A separate destination folder",
+            variable=layout_var,
+            value="external",
+        ).pack(anchor="w", pady=(6, 0))
+        destination_var = tk.StringVar()
+        destination_row = ttk.Frame(frame)
+        destination_row.pack(fill="x", padx=(24, 0), pady=(4, 0))
+        ttk.Entry(
+            destination_row, textvariable=destination_var, state="readonly"
+        ).pack(side="left", fill="x", expand=True)
+
+        def choose_destination() -> None:
+            selected = filedialog.askdirectory(
+                title="Choose organized-photo destination",
+                initialdir=destination_var.get().strip() or None,
+                mustexist=True,
+                parent=dialog,
+            )
+            if selected:
+                destination_var.set(selected)
+                layout_var.set("external")
+
+        ttk.Button(
+            destination_row, text="Choose folder...", command=choose_destination
+        ).pack(side="left", padx=(8, 0))
 
         ttk.Label(
             frame,
@@ -1479,6 +1656,26 @@ class PhotoSiftApp:
         def begin() -> None:
             mode = mode_var.get()
             layout = layout_var.get()
+            destination = destination_var.get().strip()
+            roots = sorted(
+                {item.image.root.resolve() for item in self._recommendations.values()},
+                key=str,
+            )
+            if len(roots) > 1 and layout != "external":
+                messagebox.showwarning(
+                    "Separate destination required",
+                    "Queued folders must be organized into a separate destination "
+                    "so their source structures remain distinct.",
+                    parent=dialog,
+                )
+                return
+            if layout == "external" and not destination:
+                messagebox.showwarning(
+                    "Destination required",
+                    "Choose a separate destination folder first.",
+                    parent=dialog,
+                )
+                return
             if mode == "move" and not messagebox.askyesno(
                 "Confirm moving files",
                 "Move every analysed image into safe, review, or delete subfolders? "
@@ -1490,18 +1687,56 @@ class PhotoSiftApp:
             recommendations = tuple(self._recommendations.values())
             decisions = dict(self._decisions)
             dialog.destroy()
-            self._run_with_progress(
-                lambda progress, cancel_event, pause_controller: segregate_recommendations(
-                    root,
-                    recommendations,
-                    decisions,
+
+            def organize_all(progress, cancel_event, pause_controller):
+                grouped = {
+                    root: tuple(
+                        item for item in recommendations if item.image.root.resolve() == root
+                    )
+                    for root in roots
+                }
+                completed = []
+                skipped = []
+                failed = []
+                cancelled = False
+                used_labels: set[str] = set()
+                for root in roots:
+                    label = root.name or "source"
+                    base_label = label
+                    suffix = 2
+                    while label.casefold() in used_labels:
+                        label = f"{base_label}-{suffix}"
+                        suffix += 1
+                    used_labels.add(label.casefold())
+                    result = segregate_recommendations(
+                        root,
+                        grouped[root],
+                        decisions,
+                        mode=mode,  # type: ignore[arg-type]
+                        layout=layout,  # type: ignore[arg-type]
+                        destination_root=destination or None,
+                        source_prefix=label if len(roots) > 1 else None,
+                        visual_subfolders=visual_subfolders_var.get(),
+                        progress=progress,
+                        cancel_event=cancel_event,
+                        pause_controller=pause_controller,
+                    )
+                    completed.extend(result.completed)
+                    skipped.extend(result.skipped)
+                    failed.extend(result.failed)
+                    if result.cancelled:
+                        cancelled = True
+                        break
+                return SegregationResult(
                     mode=mode,  # type: ignore[arg-type]
-                    layout=layout,  # type: ignore[arg-type]
-                    visual_subfolders=visual_subfolders_var.get(),
-                    progress=progress,
-                    cancel_event=cancel_event,
-                    pause_controller=pause_controller,
-                ),
+                    completed=tuple(completed),
+                    skipped=tuple(skipped),
+                    failed=tuple(failed),
+                    cancelled=cancelled,
+                )
+
+            self._run_with_progress(
+                organize_all,
                 self._segregation_finished,
                 title="Organizing photos",
                 description=(
@@ -1570,6 +1805,7 @@ class PhotoSiftApp:
     def _on_cleanup_select(self, _event: object | None = None) -> None:
         self._highlight_duplicate_links()
         self._show_cleanup_preview()
+        self._update_decision_summary()
 
     def _highlight_duplicate_links(self) -> None:
         """Tint the rows linked to the selection in the left-hand table.
@@ -1633,12 +1869,12 @@ class PhotoSiftApp:
                 )
         else:
             self.cleanup_duplicate_preview.configure(
-                image="", text="This recommendation is not an exact duplicate."
+                image="", text="This classification is not an exact duplicate."
             )
         decision = self._decisions.get(item.image.path, "none")
         self.cleanup_detail_label.configure(
             text=(
-                f"Recommendation: {item.category.replace('_', ' ').title()}\n"
+                f"Classification: {recommendation_values(item)[0]}\n"
                 f"Visual type: {item.visual_type.replace('_', ' ').title()}\n"
                 f"Your decision: {decision.title()}\n"
                 f"Size: {format_bytes(item.image.size_bytes)}\n"
@@ -1701,7 +1937,7 @@ class PhotoSiftApp:
         columns = ("category", "size", "issues", "path")
         tree = ttk.Treeview(window, columns=columns, show="tree headings")
         tree.heading("#0", text="Status")
-        tree.heading("category", text="Recommendation")
+        tree.heading("category", text="Classification")
         tree.heading("size", text="Size")
         tree.heading("issues", text="Safety findings")
         tree.heading("path", text="Path")
@@ -1820,6 +2056,21 @@ class PhotoSiftApp:
 
         frame = ttk.Frame(dialog, padding=18)
         frame.pack(fill="both", expand=True)
+
+        # Reserve the action row before packing variable-height status content.
+        # This keeps Pause and Cancel visible on small screens and with large
+        # display scaling.
+        button_row = ttk.Frame(frame)
+        button_row.pack(side="bottom", fill="x", pady=(16, 0))
+        cancel_button = ttk.Button(
+            button_row, text="Cancel safely", command=self._request_progress_cancel
+        )
+        cancel_button.pack(side="right")
+        pause_button = ttk.Button(
+            button_row, text="Pause", command=self._toggle_progress_pause
+        )
+        pause_button.pack(side="right", padx=(0, 8))
+
         ttk.Label(frame, text=title, font=("TkDefaultFont", 14, "bold")).pack(
             anchor="w"
         )
@@ -1857,16 +2108,6 @@ class PhotoSiftApp:
             style="Status.TLabel",
         ).pack(anchor="w", pady=(5, 0))
 
-        button_row = ttk.Frame(frame)
-        button_row.pack(side="bottom", fill="x", pady=(16, 0))
-        cancel_button = ttk.Button(
-            button_row, text="Cancel safely", command=self._request_progress_cancel
-        )
-        cancel_button.pack(side="right")
-        pause_button = ttk.Button(
-            button_row, text="Pause", command=self._toggle_progress_pause
-        )
-        pause_button.pack(side="right", padx=(0, 8))
         self._progress_dialog = dialog
         self._progress_bar = progress_bar
         self._progress_cancel_button = cancel_button

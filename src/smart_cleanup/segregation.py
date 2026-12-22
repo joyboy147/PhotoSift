@@ -14,8 +14,8 @@ from smart_cleanup.progress import PauseController, ProgressCallback, ProgressUp
 
 
 SegregationMode = Literal["copy", "move"]
-SegregationLayout = Literal["nested", "root"]
-LAYOUTS: tuple[SegregationLayout, ...] = ("nested", "root")
+SegregationLayout = Literal["nested", "root", "external"]
+LAYOUTS: tuple[SegregationLayout, ...] = ("nested", "root", "external")
 SegregationBucket = Literal["safe", "review", "delete"]
 BUCKET_NAMES: tuple[SegregationBucket, ...] = _BUCKET_NAMES  # type: ignore[assignment]
 VISUAL_FOLDER_NAMES = {
@@ -119,6 +119,8 @@ def segregate_recommendations(
     *,
     mode: SegregationMode = "copy",
     layout: SegregationLayout = "nested",
+    destination_root: str | Path | None = None,
+    source_prefix: str | None = None,
     visual_subfolders: bool = False,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
@@ -131,6 +133,28 @@ def segregate_recommendations(
     root = Path(cleanup_root).expanduser().resolve()
     if not root.is_dir():
         raise NotADirectoryError(f"cleanup folder does not exist: {root}")
+    destination: Path | None = None
+    if layout == "external":
+        if destination_root is None:
+            raise ValueError("a separate destination folder is required")
+        raw_destination = Path(destination_root).expanduser()
+        if raw_destination.is_symlink():
+            raise ValueError("the separate destination cannot be a symbolic link")
+        raw_destination.mkdir(parents=True, exist_ok=True)
+        destination = raw_destination.resolve()
+        if destination == root or root in destination.parents:
+            raise ValueError(
+                "the separate destination must not be inside the cleanup folder"
+            )
+        if source_prefix is not None:
+            prefix_path = Path(source_prefix)
+            if (
+                not source_prefix.strip()
+                or prefix_path.is_absolute()
+                or len(prefix_path.parts) != 1
+                or source_prefix in {".", ".."}
+            ):
+                raise ValueError("source prefix must be one safe folder name")
 
     completed: list[tuple[Path, Path]] = []
     skipped: list[tuple[Path, str]] = []
@@ -193,22 +217,29 @@ def segregate_recommendations(
                 else base_bucket_folder
             )
             requested = bucket_folder / source.name
+            folder_anchor = root
         else:
-            base_bucket_folder = root / bucket
+            output_root = destination if layout == "external" else root
+            assert output_root is not None
+            base_bucket_folder = output_root / bucket
+            relative_output = (
+                Path(source_prefix) / relative if source_prefix else relative
+            )
             bucket_folder = (
                 base_bucket_folder / VISUAL_FOLDER_NAMES[recommendation.visual_type]
                 if visual_subfolders
                 else base_bucket_folder
             )
-            requested = bucket_folder / relative
+            requested = bucket_folder / relative_output
+            folder_anchor = output_root
         try:
             if not source.is_file():
                 raise FileNotFoundError("source file no longer exists")
             if sha256_file(source) != recommendation.image.content_hash:
                 raise ValueError("source content changed after analysis")
-            _prepare_bucket_folder(base_bucket_folder, root)
+            _prepare_bucket_folder(base_bucket_folder, folder_anchor)
             if bucket_folder != base_bucket_folder:
-                _prepare_bucket_folder(bucket_folder, root)
+                _prepare_bucket_folder(bucket_folder, folder_anchor)
             requested.parent.mkdir(parents=True, exist_ok=True)
             destination, skip_reason = _available_destination(
                 requested, recommendation.image.content_hash, mode

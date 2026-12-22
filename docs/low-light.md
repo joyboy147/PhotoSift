@@ -4,7 +4,7 @@
 
 1. A confident protected-person match is still **Important**.
 2. Otherwise, a low-light or backlit image is **Review**, never a content-based
-   deletion suggestion.
+   Deletion classification.
 3. Byte-identical duplicates are still suggested, with one copy retained.
 4. If lighting cannot be measured, the image is **Review**.
 

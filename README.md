@@ -18,7 +18,7 @@
 PhotoSift helps you sort mixed image folders—family photos, screenshots,
 documents, memes, quotes, duplicates, and uncertain images—without uploading
 anything. It detects people you choose to protect, explains every
-recommendation, and leaves the final decision to you.
+classification, and leaves the final decision to you.
 
 > [!IMPORTANT]
 > PhotoSift is a review assistant, not an automatic deletion tool. Uncertain
@@ -28,7 +28,7 @@ recommendation, and leaves the final decision to you.
 
 - **Private by design** — photos, face embeddings, metadata, and decisions stay
   on your computer. There are no accounts, API keys, telemetry, or cloud models.
-- **You stay in control** — every recommendation can be changed to Important,
+- **You stay in control** — every classification can be changed to Important,
   Review, or Delete.
 - **Safety before cleanup totals** — exact duplicates retain at least one copy,
   file hashes are rechecked, and deletion uses the operating-system recycle bin.
@@ -47,11 +47,12 @@ person; ignoring a group never deletes its photos.
 
 ![People protection interface](docs/screenshots/people.png)
 
-### 2. Review recommendations
+### 2. Review classifications
 
-Analyze a cleanup folder, inspect the reason behind each recommendation, and
+Add one or more cleanup folders to the queue, inspect the reason behind each
+classification, and
 override it when needed. Protected-person matches take priority over meme or
-quotation suggestions. A separate visual type—Photo-like, Document-like,
+quotation classifications. A separate visual type—Photo-like, Document-like,
 Forwarded graphic, or Uncertain—helps you filter a large result set and apply a
 decision to the visible group with `Ctrl+A`.
 
@@ -59,7 +60,8 @@ decision to the visible group with `Ctrl+A`.
 
 ### 3. Organize safely
 
-Copy or move reviewed files into `safe`, `review`, and `delete` folders. You can
+Copy or move reviewed files into `safe`, `review`, and `delete` folders inside
+the source structure or in a completely separate destination. You can
 optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
 subfolders inside each decision folder. Alternatively, run a fresh deletion
 safety audit before sending explicitly selected files to the recycle bin. Copy
@@ -77,8 +79,8 @@ mode is recommended for the first run.
 | People | Detects faces with YuNet and compares protected people using SFace |
 | Content | Separates photo-like, document-like, forwarded-text, and uncertain layouts with local PP-OCR |
 | Duplicates | Finds byte-identical images using SHA-256 and retains one copy |
-| Review | Shows the recommendation, user decision, preview, and human-readable reason |
-| Organization | Copies or moves files into per-folder or root-level review buckets |
+| Review | Shows the classification, user decision, preview, and human-readable reason |
+| Organization | Copies or moves files into per-folder, root-level, or separate-destination review buckets |
 | Deletion | Rebuilds an audit, rechecks hashes, and uses the OS recycle bin |
 | Persistence | Stores local derived data and decisions in SQLite, never image bytes |
 | Interface | Provides themes, keyboard shortcuts, responsive progress, ETA, and safe cancellation |
@@ -142,8 +144,8 @@ Then follow the three tabs:
 1. **People:** select **Choose folder...** beside Reference folder, choose it in
    your operating system's folder picker, select **Find people**, and protect
    the detected people you care about.
-2. **Review:** use **Choose folder...** to select a cleanup folder, select
-   **Analyze photos**, and verify or override the recommendations.
+2. **Review:** use **Add folder...** to build a cleanup queue, select
+   **Analyze photos**, and verify or override the classifications.
 3. **Organize:** copy into review buckets first, or inspect a deletion plan when
    you are ready.
 
@@ -159,9 +161,9 @@ safely between files.
 
 ### Text and document handling
 
-Visual type and cleanup recommendation answer different questions. A certificate
+Visual type and cleanup classification answer different questions. A certificate
 can be `Document-like` and Important; a receipt can be `Document-like` and
-Review; a meme can be a `Forwarded graphic` and a Delete suggestion. PhotoSift
+Review; a meme can be a `Forwarded graphic` and a Deletion classification. PhotoSift
 does not claim to know whether the meaning of a newspaper article is personally
 valuable.
 
@@ -172,13 +174,13 @@ valuable.
   protection rule applies.
 - **Forwarded graphic:** high-confidence prominent text typical of memes,
   quotations, greetings, or promotional graphics. These may be Delete
-  suggestions when no protected person or safety override applies.
+  classified as Deletion when no protected person or safety override applies.
 - **Uncertain:** incomplete analysis or borderline text evidence. These default
   to Review.
 
 Use the Visual type filter to inspect representative samples, then use `Ctrl+A`
 to make a bulk decision for the currently visible group. Delete remains a
-reviewable suggestion; PhotoSift never deletes a whole visual type automatically.
+reviewable classification; PhotoSift never deletes a whole visual type automatically.
 See [Text and document classification](docs/content-classification.md) for the
 trade-offs and safety rules.
 
@@ -285,7 +287,7 @@ flowchart LR
     D[Cleanup folder] --> E[Safe recursive scan]
     C --> F[Local classification]
     E --> F
-    F --> G[Important / Review / Delete suggestions]
+    F --> G[Important / Review / Deletion classifications]
     G --> H[User decisions]
     H --> I[Copy or move to review buckets]
     H --> J[Fresh deletion audit]

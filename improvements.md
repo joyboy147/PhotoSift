@@ -1,4 +1,4 @@
-# PhotoSift Performance Improvements
+# PhotoSift Improvements Roadmap
 
 ## Purpose
 
@@ -7,10 +7,11 @@ images to collections containing tens of thousands or several lakh images.
 Users with compatible GPUs should be able to enable hardware acceleration, while
 CPU-only systems must remain fully supported.
 
-This document describes a measurement-first performance roadmap. GPU support is
-only one part of the solution: file discovery, decoding, hashing, database work,
-and file organization are usually limited by the CPU or storage device rather
-than the GPU.
+This document describes a measurement-first performance roadmap and the
+correctness, workflow, and usability improvements needed before a stable
+release. GPU support is only one part of the solution: file discovery,
+decoding, hashing, database work, and file organization are usually limited by
+the CPU or storage device rather than the GPU.
 
 ## Goals
 
@@ -32,6 +33,155 @@ than the GPU.
 - Trading classification quality or deletion safety for headline speed.
 - Assuming that GPU acceleration improves file scanning, hashing, or copying.
 
+## Stable-release improvement priorities (December 22, 2026)
+
+Feedback from real use on large folders identified the following priorities.
+These are planned improvements unless an implementation status below explicitly
+says otherwise.
+
+### Classification correctness
+
+1. Reduce false `Forwarded graphic` classifications when textures, frames, or
+   photographic details are mistaken for text. Region count alone must not be
+   enough to classify an image as Deletion.
+2. Validate face detection with a controlled, consented test collection that
+   records expected faces, detected faces, false detections, and missed faces.
+3. Add a regression test for every reproducible false classification without
+   committing private photographs.
+
+### Clear and consistent language
+
+The three PhotoSift classifications are:
+
+- **Important**
+- **Review**
+- **Deletion**
+
+`Deletion` replaces ambiguous labels such as `Suggested` or `Suggestion` in
+the interface. The app's classification and the user's decision must still be
+shown separately:
+
+- `Classification: Deletion` means PhotoSift placed the image in the Deletion
+  category for review.
+- `Your decision: Delete` means the user explicitly marked the image for the
+  deletion workflow.
+
+The interface must also distinguish highlighted table rows from saved user
+decisions. Prefer labels such as `Highlighted`, `Marked Important`, `Marked
+Review`, and `Marked Delete`; do not use `Selected` to mean only marked-for-
+deletion images. In this document, **Deletion** always names the app's
+classification, while **Delete** names an explicit user decision or the
+lowercase `delete` review folder.
+
+### Long-operation usability
+
+- Keep Pause and Cancel controls visible at all supported window sizes, display
+  scales, and font sizes.
+- Keep the ETA in `Estimating...` until enough representative work has
+  completed. Prefer a stable approximate range over a precise but rapidly
+  changing value, and omit the ETA when it is not trustworthy.
+- Use familiar storage units in the main interface, with precise binary units
+  available in details when useful.
+- When a user explicitly selects an unavailable GPU mode, explain the problem
+  in plain language and offer `Continue with CPU`. Automatic mode should keep
+  using CPU without presenting GPU setup as a requirement.
+
+#### Implementation status (December 22, 2026)
+
+- User-facing cleanup labels now use Important, Review, and Deletion while the
+  user's explicit action remains Delete.
+- The status line separately reports highlighted rows and files marked Delete.
+- Pause and Cancel reserve layout space before variable-height progress text.
+- ETA waits for more representative work and blends recent speed with the
+  whole-stage average; storage values use familiar KB/MB/GB labels.
+- Explicit unavailable GPU mode offers to continue with CPU.
+- Forwarded-graphic detection rejects implausible clouds of tiny OCR regions;
+  further real-world calibration remains required.
+
+## Multi-folder review and organization workflow
+
+### Folder queue
+
+PhotoSift should support multiple source folders through an explicit queue
+rather than depending on operating-system folder pickers to select several
+directories at once.
+
+The queue should allow users to:
+
+- add folders one at a time with the native folder picker;
+- remove, clear, and reorder queued folders;
+- see per-folder and overall progress;
+- skip folders that completed successfully;
+- detect duplicate, nested, missing, and inaccessible folder entries before
+  analysis starts; and
+- retain each result's source-folder identity.
+
+Queued folders should use bounded processing. PhotoSift may process them
+sequentially or with carefully limited concurrency, but it must not start an
+unbounded worker set or exhaust storage, RAM, or VRAM.
+
+#### Initial implementation status (December 22, 2026)
+
+- Users can add, remove, and clear folders in a visible queue.
+- Duplicate and parent/child-overlapping entries are rejected.
+- Queued folders are analysed sequentially with per-folder progress, and their
+  classifications are combined into one review table.
+- Reordering, completed-folder skipping, and interactive review while the queue
+  is still running remain planned.
+
+### Progressive review
+
+Completed classifications should appear in the review table while the rest of
+the queue is still being analysed. The user may review completed images and
+save Important, Review, or Delete decisions without waiting for the entire
+queue.
+
+Partial results must be visibly labelled `Analysis in progress` or `Partial`.
+Organization and deletion remain disabled while analysis is actively changing
+the result set. If the user cancels or stops the queue, PhotoSift may allow work
+on the completed subset only after clearly confirming that the results are
+partial.
+
+### Separate organization destination
+
+In addition to the existing layouts inside the analysed root, PhotoSift should
+let the user choose a completely separate destination folder. The destination
+may contain the generated `safe`, `review`, and `delete` directories and their
+optional visual-type subfolders.
+
+The organization plan must:
+
+- preserve enough of the source structure to avoid collisions between files
+  with the same name;
+- never overwrite an existing file;
+- reject a destination that would recursively contain or feed back into a
+  queued source scan;
+- exclude generated organization folders from later scans; and
+- preview the source-to-destination layout before copying or moving anything.
+
+#### Implementation status (December 22, 2026)
+
+- The organization dialog accepts a separate destination.
+- Destinations inside the analysed source are rejected.
+- Multiple queued sources are namespaced below their classification bucket,
+  preserving source structure and avoiding filename collisions.
+- Existing hash verification and no-overwrite behaviour remain in force.
+
+### Optional automatic organization
+
+After all queued folders complete, PhotoSift may offer `Automatically organize
+when analysis finishes`. This option must be off by default and require an
+explicit destination and confirmation. It lets a user review the completed
+classification through the generated folders instead of waiting in the app.
+
+Automatic organization should default to **Copy**, so original files remain in
+place. It should route Important to `safe`, Review to `review`, and Deletion to
+`delete`, while respecting any user decisions already recorded during
+progressive review. `Move` requires an additional explicit confirmation. The
+generated `delete` folder is only a review bucket; automatic organization must
+never permanently delete files or bypass the existing deletion plan,
+protected-person warning, hash revalidation, and recycle-bin safeguards.
+
 ## Where time is spent
 
 Before changing the architecture, PhotoSift should measure each stage separately:
@@ -52,9 +202,9 @@ The application should record timing and throughput locally without recording
 image content, filenames, face data, or telemetry. Diagnostic results should be
 visible to the user and exportable only when the user explicitly requests it.
 
-## Proposed execution modes
+## Current execution modes
 
-PhotoSift should offer three understandable modes in Settings:
+PhotoSift currently offers three understandable modes in Settings:
 
 ### Automatic (recommended)
 
@@ -82,16 +232,23 @@ has installed a compatible optional backend.
 - Accelerate only face detection, face embeddings, and OCR/text inference.
 - Decode and resize images on the CPU initially unless profiling proves that a
   GPU decode path is worthwhile.
-- Use adjustable, automatically bounded batches based on available VRAM.
+- Use conservative, VRAM-aware queue limits. Tensor batching is not currently
+  claimed because the OpenCV YuNet/SFace interfaces process one image at a
+  time.
 - Report unsupported drivers or execution providers clearly and offer CPU mode.
 
 The setting should describe privacy accurately: both CPU and GPU modes run
 locally, and neither mode uploads images.
 
-## Optional GPU backends
+## Optional GPU backend direction
 
-The first implementation should evaluate the following instead of committing to
-one backend without benchmarks:
+The first working prototype uses OpenCV DNN CUDA for supported NVIDIA systems.
+It was chosen because it could reuse the existing model pipeline and pass local
+smoke tests. It remains optional and is not part of the standard CPU-first
+packages.
+
+The following alternatives remain candidates for later evaluation rather than
+claims about the current release:
 
 1. **ONNX Runtime execution providers**
    - CUDA for supported NVIDIA GPUs.
@@ -100,8 +257,8 @@ one backend without benchmarks:
    - Advantage: the existing ONNX models can potentially be reused.
    - Cost: larger platform-specific packages and driver/provider compatibility.
 
-2. **OpenCV DNN acceleration**
-   - May reuse more of the existing OpenCV-based implementation.
+2. **OpenCV DNN acceleration (current prototype)**
+   - Reuses the existing OpenCV-based implementation.
    - Actual backend support varies between prebuilt OpenCV distributions.
    - CUDA support commonly requires a custom OpenCV build, which complicates
      releases.
@@ -110,10 +267,10 @@ one backend without benchmarks:
    - Can be considered later if it provides a meaningful benefit without making
      maintenance or packaging unreliable.
 
-ONNX Runtime should be benchmarked first because it offers explicit execution
-providers and can preserve an ONNX-based model pipeline. A proof of concept must
-confirm that YuNet, SFace, and PP-OCR produce compatible outputs before any
-backend is adopted.
+ONNX Runtime remains worth benchmarking because it offers explicit execution
+providers. A future adapter must prove that YuNet, SFace, and PP-OCR
+preprocessing, postprocessing, and outputs remain compatible before it can
+replace or supplement the current OpenCV path.
 
 ## Bounded processing pipeline
 
@@ -263,37 +420,6 @@ A performance change is ready only when:
 - no image or derived private data leaves the computer;
 - deletion-plan rebuilding and per-file hash revalidation remain unchanged.
 
-## Phase 4 implementation status (December 21, 2026)
-
-- Added a real OpenCV DNN CUDA path for YuNet, SFace, and PP-OCR. It is exposed
-  only when OpenCV reports a CUDA-enabled build and a working CUDA device.
-- Added conservative VRAM-aware batch/queue bounds (1/2/4/8). The current
-  OpenCV YuNet/SFace interfaces still accept one image at a time, so PhotoSift
-  does not claim tensor batching that the models cannot perform safely.
-- Added automatic in-run fallback from CUDA inference to the CPU reference
-  backend with separate cache identities.
-- Evaluated DirectML packaging. It remains unavailable in this release because
-  an equivalent lower-level ONNX preprocessing/postprocessing adapter has not
-  yet passed classification-parity tests.
-- The development machine has a working NVIDIA driver, CUDA 12.4 toolkit,
-  cuDNN 9, and a project-local OpenCV 5.1.0 CUDA build. Device discovery and one
-  real YuNet/PP-OCR inference smoke test passed on an RTX 4050. This proves the
-  optional path works locally; it is not a large-library benchmark or a reason
-  to make CUDA a release requirement.
-
-## Phase 5 implementation status (December 21, 2026)
-
-- Added Automatic (recommended), CPU, and GPU choices under Settings.
-- The progress dialog reports the backend actually selected.
-- Standard Windows/Linux packages remain CPU-compatible and do not acquire a
-  mandatory GPU runtime dependency.
-- CPU is the recommended default for most users. CUDA remains an advanced,
-  separately installed option because its development dependencies are large
-  and only model inference—not scanning, hashing, or file organization—benefits.
-- Added setup, driver, capability, privacy, and fallback guidance to the README.
-- GPU mode fails early with an actionable explanation when acceleration is not
-  supported; Automatic continues on CPU.
-
 ## Phased roadmap
 
 ### Phase 1: Measure and establish baselines — completed
@@ -319,28 +445,39 @@ A performance change is ready only when:
 - Added capability detection to `photosift doctor` without claiming GPU support.
 - Added compatibility, capability, and backend cache-key tests.
 
-### Phase 4: Prototype optional GPU inference
+### Phase 4: Prototype optional GPU inference — completed for OpenCV CUDA
 
-- Benchmark ONNX Runtime CUDA and DirectML where supported.
-- Add bounded dynamic batching for face and text models.
-- Implement VRAM-aware limits and controlled fallback.
-- Compare speed, memory, and classification output with CPU mode.
+- Added a real OpenCV DNN CUDA path for YuNet, SFace, and PP-OCR. It is exposed
+  only when OpenCV reports a CUDA-enabled build and a working CUDA device.
+- Added conservative VRAM-aware queue bounds (1/2/4/8) and controlled in-run
+  fallback to CPU with separate cache identities.
+- Confirmed device discovery and one real YuNet/PP-OCR inference smoke test on
+  an RTX 4050 using a project-local CUDA-enabled OpenCV build.
+- Did not claim tensor batching: the current OpenCV YuNet/SFace interfaces still
+  process one image at a time.
+- Deferred DirectML and ONNX Runtime adapters until they pass preprocessing,
+  output-parity, packaging, and performance tests.
+- A large-library CUDA benchmark remains part of Phase 6 validation.
 
-### Phase 5: Product integration
+### Phase 5: Product integration — completed for the current release
 
-- Add Automatic, CPU, and GPU choices to Settings.
-- Display the active backend and progress by stage.
-- Package optional providers without breaking normal releases.
-- Publish supported hardware/driver guidance and troubleshooting steps.
+- Added Automatic (recommended), CPU, and GPU choices to Settings.
+- The progress dialog reports the backend actually selected.
+- Standard Windows/Linux packages remain CPU-compatible; CUDA is an advanced,
+  separately installed option and not a mandatory dependency.
+- Published setup, driver, capability, privacy, and fallback guidance.
+- Automatic continues on CPU when acceleration is unavailable. Explicit GPU
+  mode currently fails early with an actionable explanation; offering a direct
+  `Continue with CPU` action remains a stable-release usability improvement.
 
-### Phase 6: Large-library validation
+### Phase 6: Large-library validation — partially completed
 
 - Test 10,000- and 100,000-image runs on Windows and Linux.
 - Test slow disks, low-memory systems, cancellation, crashes, and resume.
 - Tune default worker counts and batch sizes from collected local benchmarks.
 - Document realistic performance ranges rather than promising a fixed speedup.
 
-#### Implementation status (December 21, 2026)
+#### Completed supporting work (December 21, 2026)
 
 - Benchmark reports now include an observed throughput range, environment data,
   peak Python memory, and clearly labelled scan-only 10,000/100,000 projections.
@@ -352,9 +489,18 @@ A performance change is ready only when:
   pause/resume, interrupted inference resume, cache reuse, and database safety.
 - Windows and Linux execute the same complete test suite in the release build.
 - Added `docs/performance-validation.md` with the physical 10k/100k release
-  qualification matrix. Per request, this change does not generate or process a
-  new 100,000-image fixture; such runs remain an explicit pre-release hardware
-  qualification rather than an ordinary automated test.
+  qualification matrix.
+
+#### Still required
+
+- Run and record physical 10,000- and 100,000-image qualifications on supported
+  Windows and Linux hardware.
+- Validate realistic image inference, slow disks, low-memory behaviour,
+  cancellation, crashes, and resume rather than relying only on scan-only
+  projections and focused tests.
+- Tune defaults from those measurements and document realistic performance
+  ranges. A new 100,000-image run is intentionally not an ordinary automated
+  test.
 
 ## Key decision
 
@@ -365,13 +511,13 @@ additional accelerator for the inference stages that actually benefit from it.
 
 ## Text and document classification status (December 22, 2026)
 
-- Added a secondary visual type independent of Important/Review/Delete:
+- Added a secondary visual type independent of Important/Review/Deletion:
   Photo-like, Document-like, Forwarded graphic, or Uncertain.
 - Expanded document-risk rules beyond pure-white pages using light-background,
   text-density, region-count, and layout confidence signals.
 - Kept protected-person matches Important, document-like and uncertain images
-  conservative, and high-confidence forwarded graphics eligible for Delete
-  suggestions.
+  conservative, and high-confidence forwarded graphics eligible for the
+  Deletion classification.
 - Added a Visual type filter so users can inspect samples and apply existing
   bulk decisions to the visible group instead of reviewing thousands of rows
   individually.

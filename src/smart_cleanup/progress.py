@@ -69,8 +69,8 @@ class ProgressEstimator:
         clock: Callable[[], float] = time.monotonic,
         smoothing: float = 0.25,
         minimum_samples: int = 5,
-        minimum_elapsed: float = 5.0,
-        minimum_fraction: float = 0.05,
+        minimum_elapsed: float = 12.0,
+        minimum_fraction: float = 0.08,
     ) -> None:
         if not 0.0 < smoothing <= 1.0:
             raise ValueError("smoothing must be between 0 and 1")
@@ -136,9 +136,19 @@ class ProgressEstimator:
             or self._rate <= 0
         ):
             return replace(update, eta_seconds=None)
+        # Blend the recent moving rate with the whole-stage average. Mixed
+        # photo collections contain cached, tiny, and expensive images; using
+        # only the latest few files makes the displayed ETA jump wildly.
+        overall_elapsed = now - self._started_at
+        overall_rate = completed / overall_elapsed if overall_elapsed > 0 else 0.0
+        stable_rate = (
+            0.35 * self._rate + 0.65 * overall_rate
+            if overall_rate > 0
+            else self._rate
+        )
         return replace(
             update,
-            eta_seconds=max(0.0, (total - completed) / self._rate),
+            eta_seconds=max(0.0, (total - completed) / stable_rate),
         )
 
 
@@ -147,9 +157,9 @@ def format_duration(seconds: float | None) -> str:
         return "Calculating..."
     rounded = max(0, round(seconds))
     if rounded < 60:
-        return f"about {rounded} sec"
+        return f"approximately {rounded} sec"
     minutes, remaining = divmod(rounded, 60)
     if minutes < 60:
-        return f"about {minutes} min {remaining:02d} sec"
+        return f"approximately {minutes} min {remaining:02d} sec"
     hours, minutes = divmod(minutes, 60)
-    return f"about {hours} hr {minutes:02d} min"
+    return f"approximately {hours} hr {minutes:02d} min"

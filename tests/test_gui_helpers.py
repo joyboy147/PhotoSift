@@ -57,11 +57,11 @@ class GuiHelperTests(unittest.TestCase):
         self.assertEqual(values[1], "Photo-like")
         self.assertEqual(values[2], "photo.jpg")
         self.assertEqual(values[4], "Family (0.876)")
-        self.assertEqual(values[5], "2.0 KiB")
+        self.assertEqual(values[5], "2.0 KB")
 
     def test_formats_bytes(self) -> None:
         self.assertEqual(format_bytes(0), "0.0 B")
-        self.assertEqual(format_bytes(1024 * 1024), "1.0 MiB")
+        self.assertEqual(format_bytes(1_000_000), "1.0 MB")
 
     def test_window_size_adapts_to_small_and_large_screens(self) -> None:
         self.assertEqual(adaptive_window_size(1366, 768), (1180, 668))

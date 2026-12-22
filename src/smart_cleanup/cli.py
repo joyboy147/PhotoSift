@@ -358,7 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Important: {summary.count('important')}")
             print(f"Review: {summary.count('review')}")
             print(
-                "Suggested for deletion: "
+                "Deletion: "
                 f"{summary.count('suggested_for_deletion')} "
                 f"({_format_bytes(summary.suggested_deletion_bytes)})"
             )

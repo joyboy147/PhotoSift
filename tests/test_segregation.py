@@ -104,6 +104,69 @@ class SegregationTests(unittest.TestCase):
             self.assertFalse(result.failed)
             self.assertTrue((root / "safe" / "album" / "photo.png").exists())
 
+    def test_external_layout_preserves_source_structure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            root = workspace / "source"
+            destination = workspace / "organized"
+            album = root / "album"
+            album.mkdir(parents=True)
+            photo = album / "photo.png"
+            Image.new("RGB", (20, 20), "green").save(photo)
+            item = recommendation(photo, root, "important")
+
+            result = segregate_recommendations(
+                root,
+                (item,),
+                {},
+                mode="copy",
+                layout="external",
+                destination_root=destination,
+            )
+
+            self.assertFalse(result.failed)
+            self.assertTrue(photo.exists())
+            self.assertTrue((destination / "safe" / "album" / "photo.png").exists())
+
+    def test_external_layout_rejects_destination_inside_source(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20), "green").save(photo)
+            item = recommendation(photo, root, "important")
+
+            with self.assertRaisesRegex(ValueError, "must not be inside"):
+                segregate_recommendations(
+                    root,
+                    (item,),
+                    {},
+                    layout="external",
+                    destination_root=root / "organized",
+                )
+
+    def test_external_layout_can_namespace_queued_sources(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            root = workspace / "source"
+            root.mkdir()
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20), "green").save(photo)
+            item = recommendation(photo, root, "important")
+
+            result = segregate_recommendations(
+                root,
+                (item,),
+                {},
+                layout="external",
+                destination_root=workspace / "organized",
+                source_prefix="source-2",
+            )
+
+            self.assertFalse(result.failed)
+            self.assertTrue(
+                (workspace / "organized" / "safe" / "source-2" / "photo.png").exists()
+            )
+
     def test_optional_visual_type_subfolders_preserve_primary_decisions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

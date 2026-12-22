@@ -66,9 +66,9 @@ class ProgressTests(unittest.TestCase):
 
     def test_formats_estimated_durations(self) -> None:
         self.assertEqual(format_duration(None), "Calculating...")
-        self.assertEqual(format_duration(14.4), "about 14 sec")
-        self.assertEqual(format_duration(125), "about 2 min 05 sec")
-        self.assertEqual(format_duration(3720), "about 1 hr 02 min")
+        self.assertEqual(format_duration(14.4), "approximately 14 sec")
+        self.assertEqual(format_duration(125), "approximately 2 min 05 sec")
+        self.assertEqual(format_duration(3720), "approximately 1 hr 02 min")
 
     def test_large_job_withholds_eta_until_meaningful_progress(self) -> None:
         clock = FakeClock()

@@ -121,10 +121,16 @@ class OpenCvTextGraphicEngine:
         gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
         light_background_ratio = float(np.mean(gray >= 205))
 
+        average_region_area = text_area_ratio / region_count if region_count else 0.0
+        # Dense textures, railings, frames, leaves, and patterned clothing can
+        # produce dozens of tiny OCR candidates. Do not treat that evidence as
+        # a forwarded graphic unless the candidates occupy plausible text-sized
+        # regions. Light document-like pages remain Review via document_risk.
+        plausible_text_layout = region_count <= 30 or average_region_area >= 0.003
         enough_text = (
             (region_count >= 2 and text_area_ratio >= 0.025)
             or (region_count >= 1 and text_area_ratio >= 0.06)
-        ) and mean_score >= 0.75
+        ) and mean_score >= 0.78 and plausible_text_layout
         document_risk = mean_score >= 0.70 and (
             # Notes, receipts, forms, certificates and white/light slides.
             (
