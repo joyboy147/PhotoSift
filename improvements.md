@@ -120,7 +120,7 @@ Queued folders should use bounded processing. PhotoSift may process them
 sequentially or with carefully limited concurrency, but it must not start an
 unbounded worker set or exhaust storage, RAM, or VRAM.
 
-#### Initial implementation status (December 22, 2026)
+#### Implementation status (completed December 22, 2026)
 
 - Users can add, remove, and clear folders in a visible queue.
 - Duplicate and parent/child-overlapping entries are rejected.
@@ -147,6 +147,15 @@ the result set. If the user cancels or stops the queue, PhotoSift may allow work
 on the completed subset only after clearly confirming that the results are
 partial.
 
+#### Implementation status (completed December 22, 2026)
+
+- Each completed image is streamed into the review table.
+- `Review completed` hides the active progress window and enables Important,
+  Review, Delete, and Clear decision controls for finished images.
+- `Show progress` restores Pause, Resume, and Cancel controls.
+- Organization and recycle-bin actions remain disabled until analysis stops;
+  cancelled work is explicitly labelled as partial.
+
 ### Separate organization destination
 
 In addition to the existing layouts inside the analysed root, PhotoSift should
@@ -164,7 +173,7 @@ The organization plan must:
 - exclude generated organization folders from later scans; and
 - preview the source-to-destination layout before copying or moving anything.
 
-#### Implementation status (December 22, 2026)
+#### Implementation status (completed December 22, 2026)
 
 - The organization dialog accepts a separate destination.
 - Destinations inside the analysed source are rejected.
@@ -187,7 +196,7 @@ generated `delete` folder is only a review bucket; automatic organization must
 never permanently delete files or bypass the existing deletion plan,
 protected-person warning, hash revalidation, and recycle-bin safeguards.
 
-#### Initial implementation status (December 22, 2026)
+#### Implementation status (completed December 22, 2026)
 
 - Users may explicitly enable automatic organization and choose its destination
   before analysis begins.
@@ -481,8 +490,8 @@ A performance change is ready only when:
   separately installed option and not a mandatory dependency.
 - Published setup, driver, capability, privacy, and fallback guidance.
 - Automatic continues on CPU when acceleration is unavailable. Explicit GPU
-  mode currently fails early with an actionable explanation; offering a direct
-  `Continue with CPU` action remains a stable-release usability improvement.
+  mode explains the unavailable backend and offers a direct `Continue with CPU`
+  action.
 
 ### Phase 6: Large-library validation — partially completed
 

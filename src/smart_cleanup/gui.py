@@ -2629,6 +2629,14 @@ class PhotoSiftApp:
                     if succeeded:
                         callback(value)
                     elif isinstance(value, OperationCancelled):
+                        if self._recommendations:
+                            self._cleanup_base_status = (
+                                self._cleanup_base_status.replace(
+                                    "Analysis in progress",
+                                    "Partial results - analysis cancelled",
+                                )
+                            )
+                            self._update_decision_summary()
                         messagebox.showinfo("Operation cancelled", str(value))
                     else:
                         messagebox.showerror("Operation failed", str(value))
