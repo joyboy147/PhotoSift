@@ -6,12 +6,35 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont
 
-from smart_cleanup.content import ContentSignals, OpenCvTextGraphicEngine
+from smart_cleanup.content import (
+    ContentSignals,
+    OpenCvTextGraphicEngine,
+    classify_visual_type,
+)
 from smart_cleanup.content_store import ContentCache
 from smart_cleanup.paths import DEFAULT_TEXT_MODEL
 
 
 class ContentTests(unittest.TestCase):
+    def test_visual_types_separate_minor_text_documents_and_forwarded_graphics(self) -> None:
+        self.assertEqual(
+            classify_visual_type(ContentSignals(1, 0.004, 0.0, 0.92, False, False)),
+            "photo_like",
+        )
+        self.assertEqual(
+            classify_visual_type(ContentSignals(6, 0.12, 0.8, 0.95, False, True)),
+            "document_like",
+        )
+        self.assertEqual(
+            classify_visual_type(ContentSignals(3, 0.09, 0.1, 0.96, True, False)),
+            "forwarded_graphic",
+        )
+        self.assertEqual(
+            classify_visual_type(ContentSignals(2, 0.018, 0.2, 0.65, False, False)),
+            "uncertain",
+        )
+        self.assertEqual(classify_visual_type(None), "uncertain")
+
     def test_content_cache_round_trip(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             cache = ContentCache(Path(directory) / "state.sqlite3")
@@ -23,7 +46,7 @@ class ContentTests(unittest.TestCase):
             self.assertIsNone(cache.load("hash", "different-model"))
 
     @unittest.skipUnless(DEFAULT_TEXT_MODEL.is_file(), "local PP-OCR model unavailable")
-    def test_real_model_distinguishes_coloured_quote_from_white_document(self) -> None:
+    def test_real_model_distinguishes_documents_forwards_and_minor_text(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             font_paths = (
@@ -53,6 +76,78 @@ class ContentTests(unittest.TestCase):
             document_path = root / "document.png"
             document.save(document_path)
 
+            document_cases: dict[str, tuple[object, tuple[str, ...]]] = {
+                "notes": (
+                    "white",
+                    (
+                        "PHYSICS NOTES",
+                        "Velocity equals distance by time",
+                        "Acceleration changes velocity",
+                        "Remember the final formula",
+                    ),
+                ),
+                "slide": (
+                    (235, 240, 250),
+                    (
+                        "QUARTERLY RESULTS",
+                        "Revenue increased this year",
+                        "Customer growth remained strong",
+                        "Next steps and priorities",
+                    ),
+                ),
+                "whiteboard": (
+                    (230, 235, 225),
+                    (
+                        "PROJECT PLAN",
+                        "Research the problem",
+                        "Build the prototype",
+                        "Test with real users",
+                        "Review the results",
+                    ),
+                ),
+                "receipt": (
+                    "white",
+                    (
+                        "CITY STORE",
+                        "Item one 120.00",
+                        "Item two 80.00",
+                        "Tax 10.00",
+                        "TOTAL 210.00",
+                    ),
+                ),
+                "certificate": (
+                    (250, 245, 225),
+                    (
+                        "CERTIFICATE OF ACHIEVEMENT",
+                        "This certificate is presented to",
+                        "ALEX MORGAN",
+                        "For outstanding performance",
+                    ),
+                ),
+            }
+            generated_documents: list[Path] = []
+            for name, (background, lines) in document_cases.items():
+                image = Image.new("RGB", (900, 900), background)
+                draw = ImageDraw.Draw(image)
+                for index, line in enumerate(lines):
+                    draw.text(
+                        (55, 100 + index * 130), line, font=font, fill="black"
+                    )
+                path = root / f"{name}.png"
+                image.save(path)
+                generated_documents.append(path)
+
+            timestamp_photo = Image.new("RGB", (900, 900), (70, 140, 70))
+            timestamp_draw = ImageDraw.Draw(timestamp_photo)
+            timestamp_draw.text(
+                (680, 840),
+                "21 DEC 2026",
+                font=ImageFont.truetype(str(font_path), 16),
+                fill="white",
+            )
+            timestamp_path = root / "timestamp-photo.png"
+            timestamp_photo.save(timestamp_path)
+
             engine = OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL)
             quote_signals = engine.analyse(quote_path)
             document_signals = engine.analyse(document_path)
@@ -61,6 +156,16 @@ class ContentTests(unittest.TestCase):
             self.assertFalse(quote_signals.document_risk)
             self.assertTrue(document_signals.document_risk)
             self.assertFalse(document_signals.likely_text_graphic)
+            self.assertEqual(classify_visual_type(quote_signals), "forwarded_graphic")
+            self.assertEqual(classify_visual_type(document_signals), "document_like")
+            for path in generated_documents:
+                with self.subTest(path=path.name):
+                    self.assertEqual(
+                        classify_visual_type(engine.analyse(path)), "document_like"
+                    )
+            self.assertEqual(
+                classify_visual_type(engine.analyse(timestamp_path)), "photo_like"
+            )
 
 
 if __name__ == "__main__":

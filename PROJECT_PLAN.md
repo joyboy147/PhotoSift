@@ -82,6 +82,9 @@ The desktop MVP will:
 12. Let the user correct recommendations.
 13. Show the storage that a proposed deletion would recover.
 14. Move confirmed files to the operating system's trash/recycle bin when supported.
+15. Label images independently as Photo-like, Document-like, Forwarded graphic,
+    or Uncertain, and optionally organize those types inside the three primary
+    decision folders.
 
 ### 4.2 Not in the MVP
 
@@ -90,7 +93,7 @@ The desktop MVP will:
 - Uploading photos or face data to a server
 - Fully automatic deletion
 - Editing WhatsApp chats or accessing WhatsApp's private database
-- Video, audio, and document classification
+- Video and audio classification
 - General-purpose scene or semantic image classification beyond the targeted text-graphic detector
 - Background monitoring of the entire computer
 - A mobile application
@@ -126,8 +129,31 @@ The following should default to Review unless a clearer protection rule applies:
 - Low model confidence
 - A unique image with no duplicate
 - An image near the category threshold
+- A document-like or uncertain visual type without a stronger protection or
+  duplicate rule
 
-### 5.4 Face handling
+### 5.4 Visual type is independent of personal value
+
+PhotoSift classifies visual structure separately from Important, Review, and
+Suggested for deletion. Document-like does not mean important, and Forwarded
+graphic does not prove that an image is worthless. This separation lets users
+filter and bulk-review thousands of images without presenting appearance as an
+understanding of personal meaning.
+
+- Photo-like includes ordinary photos with no text or only small incidental
+  text such as dates, watermarks, place labels, and signs.
+- Document-like includes notes, slides, whiteboards, receipts, forms, and
+  certificates with dense structured text.
+- Forwarded graphic includes high-confidence meme, quotation, greeting,
+  promotional, and similar prominent-text layouts.
+- Uncertain includes borderline or incomplete text analysis.
+
+Protected-person matches remain Important regardless of visual type. Exact
+duplicate safety still retains one copy. Users may filter a visual type, review
+samples, apply a bulk decision, and review the Delete section before any file
+operation.
+
+### 5.5 Face handling
 
 Face detection means locating faces; it does not establish who a person is. The application can create mathematical embeddings from the reference folder and cluster similar faces locally into anonymous groups such as `Person 1` and `Person 2`.
 
@@ -141,7 +167,7 @@ The application should not require names. Face embeddings must be stored locally
 
 When the cleanup folder is scanned, its detected faces are compared with the user-confirmed protected clusters. A match is an importance signal, not proof: uncertain matches go to Review. If the reference set appears to contain the same person at substantially different ages, the user can merge confirmed clusters for that person without assigning a name.
 
-### 5.5 Keep the best copy
+### 5.6 Keep the best copy
 
 An image can contain an important person and still be a poor duplicate. For each near-duplicate set, the application should:
 
@@ -152,7 +178,7 @@ An image can contain an important person and still be a poor duplicate. For each
 
 This separates **important content** from **the best file representing that content**.
 
-### 5.6 Scoring and decision policy
+### 5.7 Scoring and decision policy
 
 The first implementation can use a transparent weighted scoring system. For image `i`:
 

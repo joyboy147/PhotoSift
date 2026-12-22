@@ -204,6 +204,7 @@ def _cleanup_dict(summary: CleanupSummary) -> dict[str, Any]:
             {
                 "path": str(item.image.path),
                 "category": item.category,
+                "visual_type": item.visual_type,
                 "size_bytes": item.image.size_bytes,
                 "face_count": item.face_count,
                 "face_boxes": [list(box) for box in item.face_boxes],

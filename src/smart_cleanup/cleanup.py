@@ -17,7 +17,12 @@ from smart_cleanup.lighting import LightingSignals, analyse_lighting
 from smart_cleanup.models import ImageRecord, ScanResult
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.scanner import scan_folder
-from smart_cleanup.content import ContentEngine, ContentSignals
+from smart_cleanup.content import (
+    ContentEngine,
+    ContentSignals,
+    VisualType,
+    classify_visual_type,
+)
 from smart_cleanup.content_store import ContentCache
 from smart_cleanup.performance import PerformanceRecorder, PerformanceReport
 from smart_cleanup.progress import (
@@ -43,6 +48,7 @@ class ImageRecommendation:
     duplicate_of: Path | None = None
     content_signals: ContentSignals | None = None
     face_boxes: tuple[tuple[float, float, float, float, float], ...] = ()
+    visual_type: VisualType = "photo_like"
 
 
 @dataclass(frozen=True, slots=True)
@@ -105,8 +111,8 @@ def _persist_cleanup_run(
             """
             INSERT INTO cleanup_recommendations(
                 run_id, absolute_path, content_hash, category, face_count,
-                best_person, best_similarity, reasons_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                best_person, best_similarity, visual_type, reasons_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 (
@@ -117,6 +123,7 @@ def _persist_cleanup_run(
                     item.face_count,
                     None if item.best_match is None else item.best_match.cluster_id,
                     None if item.best_match is None else item.best_match.similarity,
+                    item.visual_type,
                     json.dumps(item.reasons),
                 )
                 for item in recommendations
@@ -289,7 +296,9 @@ def analyse_cleanup_folder(
             except Exception as error:
                 analysis_errors.append(f"Text analysis failed: {error}")
                 content_signals = None
+        visual_type = classify_visual_type(content_signals)
         if analysis_errors:
+            visual_type = "uncertain"
             analysis_failures += 1
             category: RecommendationCategory = "review"
             reasons = tuple(analysis_errors) + (
@@ -336,18 +345,26 @@ def analyse_cleanup_folder(
             category = "review"
             reasons = ("No face detected; absence of a protected face is not a deletion reason",)
 
+        visual_reason = {
+            "photo_like": "Visual type: Photo-like (no text or only minor text)",
+            "document_like": "Visual type: Document-like (dense structured text layout)",
+            "forwarded_graphic": "Visual type: Forwarded graphic (prominent text layout)",
+            "uncertain": "Visual type: Uncertain (borderline or incomplete text evidence)",
+        }[visual_type]
+
         recommendations.append(
             ImageRecommendation(
                 image=image,
                 category=category,
                 face_count=len(observations),
                 best_match=best_match,
-                reasons=reasons,
+                reasons=reasons + (visual_reason,),
                 content_signals=content_signals,
                 face_boxes=tuple(
                     (*observation.box, observation.confidence)
                     for observation in observations
                 ),
+                visual_type=visual_type,
             )
         )
         processed_bytes += image.size_bytes

@@ -205,6 +205,7 @@ class CleanupTests(unittest.TestCase):
             Image.new("RGB", (20, 20), "red").save(reference / "family.png")
             Image.new("RGB", (20, 20), "green").save(cleanup / "quote.png")
             Image.new("RGB", (20, 20), "white").save(cleanup / "document.png")
+            Image.new("RGB", (20, 20), "red").save(cleanup / "family-quote.png")
             database = root / "state.sqlite3"
             enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
             PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
@@ -219,6 +220,31 @@ class CleanupTests(unittest.TestCase):
             by_name = {item.image.path.name: item for item in summary.recommendations}
             self.assertEqual(by_name["quote.png"].category, "suggested_for_deletion")
             self.assertEqual(by_name["document.png"].category, "review")
+            self.assertEqual(by_name["family-quote.png"].category, "important")
+            self.assertEqual(by_name["quote.png"].visual_type, "forwarded_graphic")
+            self.assertEqual(by_name["document.png"].visual_type, "document_like")
+            self.assertEqual(
+                by_name["family-quote.png"].visual_type, "forwarded_graphic"
+            )
+            self.assertIn(
+                "Visual type: Document-like (dense structured text layout)",
+                by_name["document.png"].reasons,
+            )
+            with connect_database(database) as connection:
+                persisted_types = {
+                    str(path): str(visual_type)
+                    for path, visual_type in connection.execute(
+                        """
+                        SELECT absolute_path, visual_type
+                        FROM cleanup_recommendations
+                        WHERE run_id = ?
+                        """,
+                        (summary.cleanup_run_id,),
+                    )
+                }
+            self.assertEqual(
+                persisted_types[str(cleanup / "document.png")], "document_like"
+            )
 
     def test_one_inference_failure_becomes_review_without_stopping_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

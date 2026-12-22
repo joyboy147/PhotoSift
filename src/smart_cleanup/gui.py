@@ -121,8 +121,15 @@ def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
         "review": "Review",
         "suggested_for_deletion": "Delete",
     }.get(item.category, item.category.replace("_", " ").title())
+    visual_type = {
+        "photo_like": "Photo-like",
+        "document_like": "Document-like",
+        "forwarded_graphic": "Forwarded graphic",
+        "uncertain": "Uncertain",
+    }[item.visual_type]
     return (
         category,
+        visual_type,
         item.image.path.name,
         str(item.face_count),
         match,
@@ -159,6 +166,7 @@ class PhotoSiftApp:
         self.cluster_status_var = tk.StringVar(value="Enrol a reference folder to begin.")
         self.cleanup_status_var = tk.StringVar(value="No cleanup analysis has run.")
         self.category_filter_var = tk.StringVar(value="All")
+        self.visual_filter_var = tk.StringVar(value="All")
         self.face_threshold_var = tk.DoubleVar(value=0.92)
         self.min_face_size_var = tk.IntVar(value=16)
         self.theme_var = tk.StringVar(value=label_for(DARK))
@@ -611,7 +619,7 @@ class PhotoSiftApp:
         summary_row = ttk.Frame(tab)
         summary_row.pack(fill="x", pady=(8, 6))
         ttk.Label(summary_row, textvariable=self.cleanup_status_var).pack(side="left")
-        ttk.Label(summary_row, text="Category").pack(side="right")
+        ttk.Label(summary_row, text="Recommendation").pack(side="right")
         category_filter = ttk.Combobox(
             summary_row,
             textvariable=self.category_filter_var,
@@ -621,6 +629,22 @@ class PhotoSiftApp:
         )
         category_filter.pack(side="right", padx=8)
         category_filter.bind("<<ComboboxSelected>>", lambda _event: self._render_cleanup())
+        ttk.Label(summary_row, text="Visual type").pack(side="right", padx=(12, 0))
+        visual_filter = ttk.Combobox(
+            summary_row,
+            textvariable=self.visual_filter_var,
+            values=(
+                "All",
+                "Photo-like",
+                "Document-like",
+                "Forwarded graphic",
+                "Uncertain",
+            ),
+            state="readonly",
+            width=19,
+        )
+        visual_filter.pack(side="right", padx=8)
+        visual_filter.bind("<<ComboboxSelected>>", lambda _event: self._render_cleanup())
 
         body = ttk.Panedwindow(tab, orient="horizontal")
         table_frame = ttk.Frame(body)
@@ -629,17 +653,26 @@ class PhotoSiftApp:
         body.add(preview_frame, weight=2)
 
         columns = (
-            "category", "decision", "file", "faces", "match", "size", "reasons", "path"
+            "category",
+            "decision",
+            "visual_type",
+            "file",
+            "faces",
+            "match",
+            "size",
+            "reasons",
+            "path",
         )
         self.cleanup_tree = ttk.Treeview(
             table_frame,
             columns=columns,
-            displaycolumns=("category", "decision", "file", "reasons"),
+            displaycolumns=("category", "decision", "visual_type", "file", "reasons"),
             show="headings",
             selectmode="extended",
         )
         self.cleanup_tree.heading("category", text="Recommendation")
         self.cleanup_tree.heading("decision", text="Your decision")
+        self.cleanup_tree.heading("visual_type", text="Visual type")
         self.cleanup_tree.heading("file", text="File")
         self.cleanup_tree.heading("faces", text="Faces")
         self.cleanup_tree.heading("match", text="Best protected match")
@@ -652,6 +685,9 @@ class PhotoSiftApp:
         )
         self.cleanup_tree.column(
             "decision", width=cw(14), minwidth=cw(14), stretch=False
+        )
+        self.cleanup_tree.column(
+            "visual_type", width=cw(19), minwidth=cw(15), stretch=False
         )
         self.cleanup_tree.column("file", width=cw(24), minwidth=cw(18))
         self.cleanup_tree.column(
@@ -706,7 +742,8 @@ class PhotoSiftApp:
         ttk.Label(
             actions,
             text=(
-                "Select one or more rows, then record your decision. "
+                "Filter by visual type, use Ctrl+A to select the visible group, then "
+                "record a bulk decision or select individual rows. "
                 "Selections are saved locally; nothing is deleted automatically."
             ),
             style="Status.TLabel",
@@ -1165,8 +1202,17 @@ class PhotoSiftApp:
             "Review": "review",
             "Delete": "suggested_for_deletion",
         }.get(self.category_filter_var.get(), "all")
+        selected_visual = {
+            "All": "all",
+            "Photo-like": "photo_like",
+            "Document-like": "document_like",
+            "Forwarded graphic": "forwarded_graphic",
+            "Uncertain": "uncertain",
+        }.get(self.visual_filter_var.get(), "all")
         for path, item in sorted(self._recommendations.items()):
             if selected_filter != "all" and item.category != selected_filter:
+                continue
+            if selected_visual != "all" and item.visual_type != selected_visual:
                 continue
             values = recommendation_values(item)
             decision = self._decisions.get(item.image.path, "")
@@ -1328,6 +1374,21 @@ class PhotoSiftApp:
             value="move",
         ).pack(anchor="w", pady=(6, 0))
 
+        visual_subfolders_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            frame,
+            text=(
+                "Create Photo-like, Document-like, Forwarded graphics, and "
+                "Uncertain subfolders"
+            ),
+            variable=visual_subfolders_var,
+        ).pack(anchor="w", pady=(14, 0))
+        ttk.Label(
+            frame,
+            text="Example: review/document-like/receipt.jpg",
+            style="Status.TLabel",
+        ).pack(anchor="w", padx=(24, 0))
+
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
 
         def begin() -> None:
@@ -1351,6 +1412,7 @@ class PhotoSiftApp:
                     decisions,
                     mode=mode,  # type: ignore[arg-type]
                     layout=layout,  # type: ignore[arg-type]
+                    visual_subfolders=visual_subfolders_var.get(),
                     progress=progress,
                     cancel_event=cancel_event,
                     pause_controller=pause_controller,
@@ -1492,6 +1554,7 @@ class PhotoSiftApp:
         self.cleanup_detail_label.configure(
             text=(
                 f"Recommendation: {item.category.replace('_', ' ').title()}\n"
+                f"Visual type: {item.visual_type.replace('_', ' ').title()}\n"
                 f"Your decision: {decision.title()}\n"
                 f"Size: {format_bytes(item.image.size_bytes)}\n"
                 f"Detected faces: {item.face_count} (shown with green boxes)\n"

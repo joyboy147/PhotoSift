@@ -159,6 +159,9 @@ CREATE TABLE IF NOT EXISTS cleanup_recommendations (
     face_count INTEGER NOT NULL,
     best_person TEXT,
     best_similarity REAL,
+    visual_type TEXT NOT NULL DEFAULT 'photo_like' CHECK (
+        visual_type IN ('photo_like', 'document_like', 'forwarded_graphic', 'uncertain')
+    ),
     reasons_json TEXT NOT NULL,
     PRIMARY KEY (run_id, absolute_path)
 );
@@ -210,6 +213,25 @@ class ScanDatabase:
     def initialize(self) -> None:
         with connect_database(self.path) as connection:
             connection.executescript(SCHEMA)
+            recommendation_columns = {
+                str(row[1])
+                for row in connection.execute(
+                    "PRAGMA table_info(cleanup_recommendations)"
+                )
+            }
+            if "visual_type" not in recommendation_columns:
+                connection.execute(
+                    """
+                    ALTER TABLE cleanup_recommendations
+                    ADD COLUMN visual_type TEXT NOT NULL DEFAULT 'photo_like'
+                    CHECK (
+                        visual_type IN (
+                            'photo_like', 'document_like',
+                            'forwarded_graphic', 'uncertain'
+                        )
+                    )
+                    """
+                )
 
     def save_scan(
         self,

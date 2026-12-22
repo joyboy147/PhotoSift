@@ -17,7 +17,9 @@ from smart_cleanup.segregation import (
 )
 
 
-def recommendation(path: Path, root: Path, category: str) -> ImageRecommendation:
+def recommendation(
+    path: Path, root: Path, category: str, visual_type: str = "photo_like"
+) -> ImageRecommendation:
     image = inspect_image(path, root, "cleanup")
     return ImageRecommendation(
         image=image,
@@ -25,6 +27,7 @@ def recommendation(path: Path, root: Path, category: str) -> ImageRecommendation
         face_count=0,
         best_match=None,
         reasons=("test",),
+        visual_type=visual_type,  # type: ignore[arg-type]
     )
 
 
@@ -101,6 +104,39 @@ class SegregationTests(unittest.TestCase):
             self.assertFalse(result.failed)
             self.assertTrue((root / "safe" / "album" / "photo.png").exists())
 
+    def test_optional_visual_type_subfolders_preserve_primary_decisions(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            cases = (
+                ("family.png", "important", "photo_like", "safe", "photo-like"),
+                ("notes.png", "review", "document_like", "review", "document-like"),
+                (
+                    "meme.png",
+                    "suggested_for_deletion",
+                    "forwarded_graphic",
+                    "delete",
+                    "forwarded-graphics",
+                ),
+                ("blurred.png", "review", "uncertain", "review", "uncertain"),
+            )
+            items = []
+            for name, category, visual_type, _bucket, _visual_folder in cases:
+                path = root / name
+                Image.new("RGB", (20, 20), "green").save(path)
+                items.append(recommendation(path, root, category, visual_type))
+
+            result = segregate_recommendations(
+                root,
+                tuple(items),
+                {},
+                mode="copy",
+                visual_subfolders=True,
+            )
+
+            self.assertFalse(result.failed)
+            for name, _category, _visual_type, bucket, visual_folder in cases:
+                self.assertTrue((root / bucket / visual_folder / name).exists())
+
     def test_bucket_symlink_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -112,6 +148,26 @@ class SegregationTests(unittest.TestCase):
             item = recommendation(photo, root, "important")
 
             result = segregate_recommendations(root, (item,), {}, mode="copy")
+
+            self.assertEqual(len(result.failed), 1)
+            self.assertFalse((outside / "photo.png").exists())
+
+    def test_visual_type_symlink_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            outside = root / "outside"
+            outside.mkdir()
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20), "green").save(photo)
+            (root / "safe").mkdir()
+            (root / "safe" / "photo-like").symlink_to(
+                outside, target_is_directory=True
+            )
+            item = recommendation(photo, root, "important")
+
+            result = segregate_recommendations(
+                root, (item,), {}, mode="copy", visual_subfolders=True
+            )
 
             self.assertEqual(len(result.failed), 1)
             self.assertFalse((outside / "photo.png").exists())

@@ -51,15 +51,19 @@ person; ignoring a group never deletes its photos.
 
 Analyze a cleanup folder, inspect the reason behind each recommendation, and
 override it when needed. Protected-person matches take priority over meme or
-quotation suggestions.
+quotation suggestions. A separate visual type—Photo-like, Document-like,
+Forwarded graphic, or Uncertain—helps you filter a large result set and apply a
+decision to the visible group with `Ctrl+A`.
 
 ![Photo review interface](docs/screenshots/review.png)
 
 ### 3. Organize safely
 
-Copy or move reviewed files into `safe`, `review`, and `delete` folders—or run a
-fresh deletion safety audit before sending explicitly selected files to the
-recycle bin. Copy mode is recommended for the first run.
+Copy or move reviewed files into `safe`, `review`, and `delete` folders. You can
+optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
+subfolders inside each decision folder. Alternatively, run a fresh deletion
+safety audit before sending explicitly selected files to the recycle bin. Copy
+mode is recommended for the first run.
 
 ![Photo organization interface](docs/screenshots/organize.png)
 
@@ -71,7 +75,7 @@ recycle bin. Copy mode is recommended for the first run.
 | Area | What PhotoSift does |
 | --- | --- |
 | People | Detects faces with YuNet and compares protected people using SFace |
-| Content | Recognizes text-heavy meme and quotation layouts with local PP-OCR |
+| Content | Separates photo-like, document-like, forwarded-text, and uncertain layouts with local PP-OCR |
 | Duplicates | Finds byte-identical images using SHA-256 and retains one copy |
 | Review | Shows the recommendation, user decision, preview, and human-readable reason |
 | Organization | Copies or moves files into per-folder or root-level review buckets |
@@ -146,6 +150,31 @@ During analysis and folder organization, PhotoSift shows the current stage,
 completed files and bytes, processing speed, an approximate remaining time, and
 per-operation outcomes. Long operations can be paused, resumed, or cancelled
 safely between files.
+
+### Text and document handling
+
+Visual type and cleanup recommendation answer different questions. A certificate
+can be `Document-like` and Important; a receipt can be `Document-like` and
+Review; a meme can be a `Forwarded graphic` and a Delete suggestion. PhotoSift
+does not claim to know whether the meaning of a newspaper article is personally
+valuable.
+
+- **Photo-like:** no detected text or only minor text such as a timestamp,
+  watermark, place label, or sign.
+- **Document-like:** dense structured text on a page, slide, board, receipt,
+  form, note, or certificate layout. These default to Review unless a stronger
+  protection rule applies.
+- **Forwarded graphic:** high-confidence prominent text typical of memes,
+  quotations, greetings, or promotional graphics. These may be Delete
+  suggestions when no protected person or safety override applies.
+- **Uncertain:** incomplete analysis or borderline text evidence. These default
+  to Review.
+
+Use the Visual type filter to inspect representative samples, then use `Ctrl+A`
+to make a bulk decision for the currently visible group. Delete remains a
+reviewable suggestion; PhotoSift never deletes a whole visual type automatically.
+See [Text and document classification](docs/content-classification.md) for the
+trade-offs and safety rules.
 
 ### CPU and optional GPU modes
 

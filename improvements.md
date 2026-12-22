@@ -362,3 +362,21 @@ PhotoSift should support optional local GPU acceleration, but it should not be
 designed as "GPU or slow." The scalable solution is a bounded, resumable pipeline
 with effective caching and parallel CPU/storage work. GPU batching is then an
 additional accelerator for the inference stages that actually benefit from it.
+
+## Text and document classification status (December 22, 2026)
+
+- Added a secondary visual type independent of Important/Review/Delete:
+  Photo-like, Document-like, Forwarded graphic, or Uncertain.
+- Expanded document-risk rules beyond pure-white pages using light-background,
+  text-density, region-count, and layout confidence signals.
+- Kept protected-person matches Important, document-like and uncertain images
+  conservative, and high-confidence forwarded graphics eligible for Delete
+  suggestions.
+- Added a Visual type filter so users can inspect samples and apply existing
+  bulk decisions to the visible group instead of reviewing thousands of rows
+  individually.
+- Added optional visual-type subfolders inside safe/review/delete without
+  changing the user's primary decision or deletion safeguards.
+- Added synthetic regression coverage for notes, slides, whiteboards, receipts,
+  certificates, memes, quotations, minor timestamps, cache invalidation, old
+  database migration, and organization paths.

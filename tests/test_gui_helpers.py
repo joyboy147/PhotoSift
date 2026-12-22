@@ -33,9 +33,10 @@ class GuiHelperTests(unittest.TestCase):
         values = recommendation_values(recommendation)
 
         self.assertEqual(values[0], "Important")
-        self.assertEqual(values[1], "photo.jpg")
-        self.assertEqual(values[3], "Family (0.876)")
-        self.assertEqual(values[4], "2.0 KiB")
+        self.assertEqual(values[1], "Photo-like")
+        self.assertEqual(values[2], "photo.jpg")
+        self.assertEqual(values[4], "Family (0.876)")
+        self.assertEqual(values[5], "2.0 KiB")
 
     def test_formats_bytes(self) -> None:
         self.assertEqual(format_bytes(0), "0.0 B")

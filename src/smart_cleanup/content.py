@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from smart_cleanup.image_io import decode_opencv_image
 
@@ -16,6 +16,28 @@ class ContentSignals:
     mean_text_score: float
     likely_text_graphic: bool
     document_risk: bool
+
+
+VisualType = Literal[
+    "photo_like", "document_like", "forwarded_graphic", "uncertain"
+]
+
+
+def classify_visual_type(signals: ContentSignals | None) -> VisualType:
+    """Describe visual structure without claiming to know personal value."""
+    if signals is None:
+        return "uncertain"
+    if signals.document_risk:
+        return "document_like"
+    if signals.likely_text_graphic:
+        return "forwarded_graphic"
+    # Borderline OCR is not strong enough to call a document or disposable
+    # graphic. A single tiny timestamp, watermark, or sign remains photo-like.
+    if signals.mean_text_score >= 0.60 and (
+        signals.text_region_count >= 2 or signals.text_area_ratio >= 0.04
+    ):
+        return "uncertain"
+    return "photo_like"
 
 
 class ContentEngine(Protocol):
@@ -67,7 +89,7 @@ class OpenCvTextGraphicEngine:
         digest = hashlib.sha256(self.model_path.read_bytes())
         settings = (
             f"size={input_size};binary={binary_threshold};"
-            f"polygon={polygon_threshold}"
+            f"polygon={polygon_threshold};classifier=visual-v2"
         )
         if runtime_label not in {"cpu", "opencv-cpu"}:
             settings += f";runtime={runtime_label}"
@@ -96,15 +118,22 @@ class OpenCvTextGraphicEngine:
         text_area_ratio = min(1.0, text_area / image_area)
         mean_score = float(np.mean(scores)) if len(scores) else 0.0
         white_ratio = float(np.mean(np.all(resized >= 235, axis=2)))
+        gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
+        light_background_ratio = float(np.mean(gray >= 205))
 
         enough_text = (
             (region_count >= 2 and text_area_ratio >= 0.025)
             or (region_count >= 1 and text_area_ratio >= 0.06)
         ) and mean_score >= 0.75
-        document_risk = (
-            white_ratio >= 0.72
-            and region_count >= 3
-            and text_area_ratio >= 0.04
+        document_risk = mean_score >= 0.70 and (
+            # Notes, receipts, forms, certificates and white/light slides.
+            (
+                light_background_ratio >= 0.55
+                and region_count >= 3
+                and text_area_ratio >= 0.025
+            )
+            # Dense slides, boards and article-like layouts on other colours.
+            or (region_count >= 7 and text_area_ratio >= 0.09)
         )
         return ContentSignals(
             text_region_count=region_count,

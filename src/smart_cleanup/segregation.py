@@ -18,6 +18,12 @@ SegregationLayout = Literal["nested", "root"]
 LAYOUTS: tuple[SegregationLayout, ...] = ("nested", "root")
 SegregationBucket = Literal["safe", "review", "delete"]
 BUCKET_NAMES: tuple[SegregationBucket, ...] = _BUCKET_NAMES  # type: ignore[assignment]
+VISUAL_FOLDER_NAMES = {
+    "photo_like": "photo-like",
+    "document_like": "document-like",
+    "forwarded_graphic": "forwarded-graphics",
+    "uncertain": "uncertain",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +119,7 @@ def segregate_recommendations(
     *,
     mode: SegregationMode = "copy",
     layout: SegregationLayout = "nested",
+    visual_subfolders: bool = False,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
     pause_controller: PauseController | None = None,
@@ -179,17 +186,29 @@ def segregate_recommendations(
 
         bucket = bucket_for(recommendation, decisions.get(source))
         if layout == "nested":
-            bucket_folder = source.parent / bucket
+            base_bucket_folder = source.parent / bucket
+            bucket_folder = (
+                base_bucket_folder / VISUAL_FOLDER_NAMES[recommendation.visual_type]
+                if visual_subfolders
+                else base_bucket_folder
+            )
             requested = bucket_folder / source.name
         else:
-            bucket_folder = root / bucket
+            base_bucket_folder = root / bucket
+            bucket_folder = (
+                base_bucket_folder / VISUAL_FOLDER_NAMES[recommendation.visual_type]
+                if visual_subfolders
+                else base_bucket_folder
+            )
             requested = bucket_folder / relative
         try:
             if not source.is_file():
                 raise FileNotFoundError("source file no longer exists")
             if sha256_file(source) != recommendation.image.content_hash:
                 raise ValueError("source content changed after analysis")
-            _prepare_bucket_folder(bucket_folder, root)
+            _prepare_bucket_folder(base_bucket_folder, root)
+            if bucket_folder != base_bucket_folder:
+                _prepare_bucket_folder(bucket_folder, root)
             requested.parent.mkdir(parents=True, exist_ok=True)
             destination, skip_reason = _available_destination(
                 requested, recommendation.image.content_hash, mode
