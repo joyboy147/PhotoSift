@@ -55,6 +55,7 @@ from smart_cleanup.theme import (
     category_colours,
     duplicate_colours,
     label_for,
+    listbox_colours,
     style_toplevel,
     theme_for_label,
 )
@@ -379,6 +380,8 @@ class PhotoSiftApp:
             self.cleanup_tree.tag_configure(
                 DUPLICATE_LINK_TAG, **duplicate_colours(theme)
             )
+        if hasattr(self, "cleanup_queue_list"):
+            self.cleanup_queue_list.configure(**listbox_colours(theme))
 
     @staticmethod
     def _wrap_to(label: ttk.Label, container: tk.Misc, margin: int = 36) -> None:
@@ -835,9 +838,16 @@ class PhotoSiftApp:
         yscroll = ttk.Scrollbar(
             table_frame, orient="vertical", command=self.cleanup_tree.yview
         )
-        self.cleanup_tree.configure(yscrollcommand=yscroll.set)
+        xscroll = ttk.Scrollbar(
+            table_frame, orient="horizontal", command=self.cleanup_tree.xview
+        )
+        self.cleanup_tree.configure(
+            yscrollcommand=yscroll.set,
+            xscrollcommand=xscroll.set,
+        )
         self.cleanup_tree.grid(row=0, column=0, sticky="nsew")
         yscroll.grid(row=0, column=1, sticky="ns")
+        xscroll.grid(row=1, column=0, sticky="ew")
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
         self.cleanup_tree.tag_configure(DUPLICATE_LINK_TAG, **duplicate_colours())
@@ -1289,9 +1299,7 @@ class PhotoSiftApp:
             ):
                 self.execution_mode_var.set("CPU")
                 try:
-                    face_engine, content_engine, backend = self._cleanup_backend(
-                        threshold, min_size
-                    )
+                    face_engine = self._face_engine(threshold, min_size)
                 except (BackendUnavailableError, RuntimeError) as cpu_error:
                     messagebox.showerror("Processing mode unavailable", str(cpu_error))
                     return

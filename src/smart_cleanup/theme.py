@@ -114,6 +114,18 @@ def duplicate_colours(theme: str | None = None) -> dict[str, str]:
     return dict(_DUPLICATE_TINTS[theme or _state["current"]])
 
 
+def listbox_colours(theme: str | None = None) -> dict[str, str]:
+    """Colours for existing classic Tk listboxes during live theme changes."""
+    palette = PALETTES[theme or _state["current"]]
+    return {
+        "background": palette["field"],
+        "foreground": palette["fg"],
+        "selectbackground": palette["accent"],
+        "selectforeground": palette["accent_fg"],
+        "highlightbackground": palette["bg"],
+    }
+
+
 def audit_colours(theme: str | None = None) -> dict[str, dict[str, str]]:
     tints = _ROW_TINTS[theme or _state["current"]]
     return {tag: tints[tint] for tag, tint in _AUDIT_TO_TINT.items()}

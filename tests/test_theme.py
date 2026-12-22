@@ -48,6 +48,14 @@ class ThemeTests(unittest.TestCase):
             self.assertEqual(theme.theme_for_label(theme.label_for(name)), name)
         self.assertEqual(theme.theme_for_label("nonsense"), theme.SYSTEM)
 
+    def test_listbox_colours_follow_each_theme(self) -> None:
+        for name, palette in theme.PALETTES.items():
+            colours = theme.listbox_colours(name)
+            self.assertEqual(colours["background"], palette["field"])
+            self.assertEqual(colours["foreground"], palette["fg"])
+            self.assertEqual(colours["selectbackground"], palette["accent"])
+            self.assertEqual(colours["selectforeground"], palette["accent_fg"])
+
 
 if __name__ == "__main__":
     unittest.main()
