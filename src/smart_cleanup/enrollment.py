@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -10,6 +11,9 @@ from smart_cleanup.faces import Embedding, FaceEngine, FaceObservation, cosine_s
 from smart_cleanup.models import ImageRecord, ScanResult
 from smart_cleanup.scanner import scan_folder
 from smart_cleanup.people_store import PeopleStore
+from smart_cleanup.progress import (
+    OperationCancelled, PauseController, ProgressCallback, ProgressUpdate,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,8 +124,21 @@ def enroll_reference_folder(
     engine: FaceEngine,
     *,
     similarity_threshold: float = 0.45,
+    progress: ProgressCallback | None = None,
+    cancel_event: threading.Event | None = None,
+    pause_controller: PauseController | None = None,
 ) -> EnrollmentSummary:
-    result = scan_folder(folder, role="reference")
+    def checkpoint() -> None:
+        if pause_controller is not None:
+            pause_controller.wait_if_paused(cancel_event)
+        if cancel_event is not None and cancel_event.is_set():
+            raise OperationCancelled("Finding people was cancelled.")
+
+    result = scan_folder(
+        folder, role="reference", progress=progress,
+        cancel_event=cancel_event, pause_controller=pause_controller,
+    )
+    checkpoint()
     scan_id = ScanDatabase(database_path).save_scan(
         result.root, result.role, result.images, result.failures
     )
@@ -131,7 +148,11 @@ def enroll_reference_folder(
     cached_images = 0
     samples: list[FaceSample] = []
     seen_samples: set[tuple[str, int]] = set()
-    for image in result.images:
+    total = len(result.images)
+    if progress is not None:
+        progress(ProgressUpdate("Finding faces", total=total))
+    for completed, image in enumerate(result.images, 1):
+        checkpoint()
         observations = cache.load(image.content_hash, engine.model_key)
         if observations is None:
             observations = engine.analyse(image.path)
@@ -147,8 +168,19 @@ def enroll_reference_folder(
             samples.append(
                 FaceSample(image=image, face_index=index, observation=observation)
             )
+        if progress is not None:
+            progress(ProgressUpdate(
+                "Finding faces", completed=completed, total=total,
+                detail=image.path.name,
+            ))
 
+    checkpoint()
+    if progress is not None:
+        progress(ProgressUpdate("Grouping people"))
     clusters = cluster_face_samples(tuple(samples), threshold=similarity_threshold)
+    checkpoint()
+    if progress is not None:
+        progress(ProgressUpdate("Saving detected groups"))
     enrollment_run_id = PeopleStore(database_path).save_enrollment(
         scan_id, engine.model_key, similarity_threshold, clusters
     )

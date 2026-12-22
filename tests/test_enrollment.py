@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from PIL import Image
 
 from smart_cleanup.enrollment import enroll_reference_folder
 from smart_cleanup.faces import FaceObservation
+from smart_cleanup.progress import OperationCancelled
 
 
 class FakeFaceEngine:
@@ -35,6 +37,22 @@ class FakeFaceEngine:
 
 
 class EnrollmentTests(unittest.TestCase):
+    def test_reports_face_progress_and_cancels_between_images(self) -> None:
+        stop = threading.Event()
+        engine = FakeFaceEngine()
+
+        def on_progress(update):
+            if update.stage == "Finding faces" and update.completed == 1:
+                self.assertEqual(update.total, 4)
+                stop.set()
+
+        with self.assertRaises(OperationCancelled):
+            enroll_reference_folder(
+                self.root, self.database, engine, progress=on_progress,
+                cancel_event=stop,
+            )
+        self.assertEqual(len(engine.calls), 1)
+
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
         self.root = Path(self.temporary.name)

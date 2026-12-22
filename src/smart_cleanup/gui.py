@@ -23,6 +23,7 @@ from smart_cleanup.backends import (
 )
 from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
 from smart_cleanup.faces import OpenCvFaceEngine
+from smart_cleanup.folder_picker import choose_folder
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.progress import (
     OperationCancelled,
@@ -1079,10 +1080,10 @@ class PhotoSiftApp:
             self._refresh_clusters()
 
     def _choose_reference(self) -> None:
-        selected = filedialog.askdirectory(
+        selected = choose_folder(
             title="Choose reference photo folder",
             initialdir=self.reference_var.get().strip() or None,
-            mustexist=True,
+            parent=self.root,
         )
         if selected:
             self.reference_var.set(selected)
@@ -1090,10 +1091,10 @@ class PhotoSiftApp:
             self.reference_open_button.configure(state="normal")
 
     def _choose_cleanup(self) -> None:
-        selected = filedialog.askdirectory(
+        selected = choose_folder(
             title="Choose photo folder to review",
             initialdir=self.cleanup_var.get().strip() or None,
-            mustexist=True,
+            parent=self.root,
         )
         if selected:
             folder = Path(selected).expanduser().resolve()
@@ -1201,10 +1202,10 @@ class PhotoSiftApp:
         self._refresh_cleanup_queue()
 
     def _choose_auto_destination(self) -> None:
-        selected = filedialog.askdirectory(
+        selected = choose_folder(
             title="Choose automatic organization destination",
             initialdir=self.auto_destination_var.get().strip() or None,
-            mustexist=True,
+            parent=self.root,
         )
         if selected:
             self.auto_destination_var.set(selected)
@@ -1300,6 +1301,8 @@ class PhotoSiftApp:
         return face, content, OpenCvCpuBackend(face, content)
 
     def _start_enrollment(self) -> None:
+        if self._busy:
+            return
         folder = self.reference_var.get().strip()
         if not folder:
             messagebox.showwarning("Reference folder required", "Select a reference folder.")
@@ -1330,11 +1333,15 @@ class PhotoSiftApp:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
         self.cluster_status_var.set("Analyzing reference faces...")
-        self._run_background(
-            lambda: enroll_reference_folder(
-                folder, database, face_engine
+        self._progress_backend_var.set("")
+        self._run_with_progress(
+            lambda progress, cancel_event, pause_controller: enroll_reference_folder(
+                folder, database, face_engine, progress=progress,
+                cancel_event=cancel_event, pause_controller=pause_controller,
             ),
             self._enrollment_finished,
+            title="Finding people",
+            description="PhotoSift scans reference photos, finds faces, and groups similar faces locally.",
         )
 
     def _enrollment_finished(self, summary: EnrollmentSummary) -> None:
@@ -1926,10 +1933,9 @@ class PhotoSiftApp:
         ).pack(side="left", fill="x", expand=True)
 
         def choose_destination() -> None:
-            selected = filedialog.askdirectory(
+            selected = choose_folder(
                 title="Choose organized-photo destination",
                 initialdir=destination_var.get().strip() or None,
-                mustexist=True,
                 parent=dialog,
             )
             if selected:
@@ -2668,6 +2674,11 @@ class PhotoSiftApp:
                 succeeded, value, callback = self._work_queue.get_nowait()
                 self._set_busy(False)
                 self._close_progress_dialog()
+                if not succeeded and callback == self._enrollment_finished:
+                    self.cluster_status_var.set(
+                        "Finding people cancelled." if isinstance(value, OperationCancelled)
+                        else "Could not finish finding people."
+                    )
                 try:
                     if succeeded:
                         callback(value)
