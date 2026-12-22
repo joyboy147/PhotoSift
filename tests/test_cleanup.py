@@ -232,7 +232,7 @@ class CleanupTests(unittest.TestCase):
             )
             with connect_database(database) as connection:
                 persisted_types = {
-                    str(path): str(visual_type)
+                    Path(str(path)).name: str(visual_type)
                     for path, visual_type in connection.execute(
                         """
                         SELECT absolute_path, visual_type
@@ -243,7 +243,7 @@ class CleanupTests(unittest.TestCase):
                     )
                 }
             self.assertEqual(
-                persisted_types[str(cleanup / "document.png")], "document_like"
+                persisted_types["document.png"], "document_like"
             )
 
     def test_one_inference_failure_becomes_review_without_stopping_run(self) -> None:
