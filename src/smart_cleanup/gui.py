@@ -22,7 +22,7 @@ from smart_cleanup.backends import (
     select_backend,
 )
 from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
-from smart_cleanup.faces import OpenCvFaceEngine
+from smart_cleanup.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
 from smart_cleanup.folder_picker import choose_folder
 from smart_cleanup.people_store import PeopleStore, SavedCluster
 from smart_cleanup.progress import (
@@ -213,7 +213,7 @@ class PhotoSiftApp:
         self.unmarked_only_var = tk.BooleanVar(value=False)
         self.deletion_for_forwards_var = tk.BooleanVar(value=True)
         self.deletion_for_duplicates_var = tk.BooleanVar(value=True)
-        self.face_threshold_var = tk.DoubleVar(value=0.92)
+        self.face_threshold_var = tk.DoubleVar(value=DEFAULT_FACE_CONFIDENCE)
         self.min_face_size_var = tk.IntVar(value=16)
         self.theme_var = tk.StringVar(value=label_for(DARK))
         self.execution_mode_var = tk.StringVar(value="Automatic")
@@ -603,7 +603,6 @@ class PhotoSiftApp:
         preview_frame = ttk.LabelFrame(body, text="Representative image", padding=8)
         body.add(table_frame, weight=4)
         body.add(preview_frame, weight=2)
-        body.pack(fill="both", expand=True)
         self._init_sash(body, 0.66)
 
         columns = ("faces", "decision", "label", "path")
@@ -638,11 +637,19 @@ class PhotoSiftApp:
         self._wrap_to(self.cluster_preview, preview_frame)
 
         decisions = ttk.Frame(tab)
-        decisions.pack(fill="x", pady=(8, 0))
-        ttk.Label(decisions, text="Optional label").pack(side="left")
-        ttk.Entry(decisions, textvariable=self.person_label_var, width=28).pack(
+        decisions.pack(side="bottom", fill="x", pady=(8, 0))
+        label_row = ttk.Frame(decisions)
+        label_row.pack(fill="x", pady=(0, 6))
+        ttk.Label(label_row, text="Optional label").pack(side="left")
+        ttk.Entry(label_row, textvariable=self.person_label_var, width=28).pack(
             side="left", padx=8
         )
+        ttk.Button(
+            label_row, text="Refresh", command=self._refresh_clusters
+        ).pack(side="right")
+        ttk.Button(
+            decisions, text="Select all", command=self._select_all_clusters
+        ).pack(side="left", padx=(0, 8))
         self.protect_button = ttk.Button(
             decisions, text="Protect selected", command=self._protect_selected
         )
@@ -659,9 +666,11 @@ class PhotoSiftApp:
             self.ignore_button,
             "Excludes this detected face group from protected people. It does not delete or ignore any photos during cleanup.",
         )
-        ttk.Button(decisions, text="Refresh", command=self._refresh_clusters).pack(
-            side="right"
-        )
+        body.pack(fill="both", expand=True)
+
+    def _select_all_clusters(self) -> None:
+        self.cluster_tree.selection_set(self.cluster_tree.get_children())
+        self.cluster_tree.focus_set()
 
     def _build_cleanup_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
@@ -1072,7 +1081,7 @@ class PhotoSiftApp:
         advanced.pack(fill="x", pady=(12, 0))
         ttk.Label(advanced, text="Face confidence").grid(row=0, column=0, sticky="w")
         ttk.Spinbox(
-            advanced, from_=0.80, to=0.99, increment=0.01,
+            advanced, from_=0.80, to=0.99, increment=0.005,
             textvariable=self.face_threshold_var, width=8,
         ).grid(row=0, column=1, sticky="w", padx=10)
         ttk.Label(advanced, text="Minimum face size (pixels)").grid(row=0, column=2, sticky="w")

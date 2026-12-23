@@ -17,7 +17,7 @@ Luma is 0-255, measured on a copy at most 256 px on its longest edge.
 | Low light | median luma <= 60 |
 | Backlit | not low light, >= 30% of pixels <= 60 and >= 25% >= 220 |
 | Second detection pass | low light only |
-| Second-pass face confidence | 0.85 (normal pass stays 0.92) |
+| Second-pass face confidence | 0.85 (normal pass defaults to 0.875) |
 | Brightening | gamma towards median 0.45, no lower than 0.35 |
 
 Embeddings are computed from the original pixels, not the brightened copy.

@@ -8,7 +8,7 @@ from typing import Any
 from smart_cleanup.service import AnalysisSummary, analyse_folder
 from smart_cleanup.runtime import recommended_profile
 from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
-from smart_cleanup.faces import OpenCvFaceEngine
+from smart_cleanup.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.cleanup import CleanupSummary, analyse_cleanup_folder
 from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
@@ -90,7 +90,7 @@ def _build_parser() -> argparse.ArgumentParser:
     enroll.add_argument(
         "--similarity-threshold", type=float, default=0.45
     )
-    enroll.add_argument("--face-threshold", type=float, default=0.92)
+    enroll.add_argument("--face-threshold", type=float, default=DEFAULT_FACE_CONFIDENCE)
     enroll.add_argument("--min-face-size", type=int, default=16)
     enroll.add_argument("--json", action="store_true", help="emit JSON")
     clusters = commands.add_parser(
@@ -126,7 +126,7 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_RECOGNIZER_MODEL,
     )
     cleanup.add_argument("--match-threshold", type=float, default=0.45)
-    cleanup.add_argument("--face-threshold", type=float, default=0.92)
+    cleanup.add_argument("--face-threshold", type=float, default=DEFAULT_FACE_CONFIDENCE)
     cleanup.add_argument("--min-face-size", type=int, default=16)
     cleanup.add_argument("--text-model", type=Path, default=DEFAULT_TEXT_MODEL)
     cleanup.add_argument("--json", action="store_true", help="emit JSON")

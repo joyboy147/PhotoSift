@@ -11,6 +11,7 @@ from smart_cleanup.lighting import LOW_LIGHT_MEDIAN_LUMA, measure_lighting
 
 
 Embedding = tuple[float, ...]
+DEFAULT_FACE_CONFIDENCE = 0.875
 
 # Second detection pass, used only for low-light images (docs/low-light.md).
 LOW_LIGHT_DETECTION_THRESHOLD = 0.85
@@ -87,7 +88,7 @@ class OpenCvFaceEngine:
         recognizer_model: str | Path,
         *,
         max_inference_edge: int = 1280,
-        detection_threshold: float = 0.92,
+        detection_threshold: float = DEFAULT_FACE_CONFIDENCE,
         nms_threshold: float = 0.25,
         min_face_size: int = 16,
         low_light_detection_threshold: float | None = LOW_LIGHT_DETECTION_THRESHOLD,
