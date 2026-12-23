@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from smart_cleanup.faces import FaceMatch
 from smart_cleanup.gui import (
+    PhotoSiftApp,
     adaptive_window_size,
     folder_display_name,
     format_bytes,
@@ -16,6 +18,18 @@ from smart_cleanup.models import ImageRecord
 
 
 class GuiHelperTests(unittest.TestCase):
+    def test_all_skipped_folders_do_not_fall_back_to_the_selected_folder(self) -> None:
+        app = Mock()
+        folder = Path("skipped")
+        app._cleanup_folders = [folder]
+        app._skipped_cleanup_folders = {folder}
+        app.cleanup_var.get.return_value = str(folder)
+        with patch("smart_cleanup.gui.messagebox.showwarning") as warning:
+            PhotoSiftApp._start_cleanup(app)
+        warning.assert_called_once()
+        app.cleanup_var.get.assert_not_called()
+        app._run_with_progress.assert_not_called()
+
     def test_gui_source_uses_ascii_text_to_avoid_missing_glyphs(self) -> None:
         gui_source = (
             Path(__file__).resolve().parents[1]

@@ -35,6 +35,15 @@ the CPU or storage device rather than the GPU.
 
 ## Stable-release improvement priorities (December 22, 2026)
 
+### Simplify the default workflow
+
+- Honor Skip even when all queue entries are skipped.
+- Confirm Move with the proposed file count, unreviewed count, sources, and destination.
+- Confirm Recycle Bin after a fresh audit with the exact file-count phrase and explicit warning acknowledgement.
+- Keep Add folder, Analyze, Review, and Copy prominent. Put queue management,
+  classification rules, automatic copying, and optional organization controls
+  under Advanced.
+
 ### Reduce individual review work
 
 - Let users choose whether exact duplicates and strong forwarded-text graphics

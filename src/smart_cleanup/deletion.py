@@ -238,6 +238,9 @@ def move_plan_to_trash(
     current = {(item.image.path, item.image.content_hash) for item in fresh_plan.items}
     if current != expected:
         raise ValueError("selected files changed; review a fresh deletion plan")
+    acknowledged_issues = {item.image.path: item.issues for item in plan.items}
+    if any(item.issues != acknowledged_issues[item.image.path] for item in fresh_plan.items):
+        raise ValueError("safety findings changed; review a fresh deletion plan")
     plan = fresh_plan
     if not plan.can_execute:
         raise ValueError("deletion plan has blockers or contains no files")

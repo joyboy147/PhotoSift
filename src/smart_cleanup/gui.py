@@ -8,7 +8,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from collections.abc import Callable
 from pathlib import Path
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
@@ -45,6 +45,8 @@ from smart_cleanup.deletion import (
     DeletionPlan,
     TrashResult,
     build_deletion_plan,
+    confirmation_matches,
+    confirmation_phrase,
     move_plan_to_trash,
     record_dry_run,
 )
@@ -682,12 +684,14 @@ class PhotoSiftApp:
             controls, text="Analyze photos", command=self._start_cleanup
         )
         self.cleanup_button.grid(row=0, column=3, padx=(8, 0))
-        ttk.Label(controls, text="Current folder").grid(
+        location_label = ttk.Label(controls, text="Selected folder")
+        location_label.grid(
             row=1, column=0, sticky="w", pady=(7, 0)
         )
-        ttk.Entry(
+        location_entry = ttk.Entry(
             controls, textvariable=self.cleanup_var, state="readonly"
-        ).grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
+        )
+        location_entry.grid(row=1, column=1, sticky="ew", padx=8, pady=(7, 0))
         ttk.Button(
             controls, text="Add folder...", command=self._choose_cleanup
         ).grid(row=1, column=2, pady=(7, 0))
@@ -716,7 +720,9 @@ class PhotoSiftApp:
         ttk.Button(
             queue_actions, text="Remove", command=self._remove_cleanup_folders
         ).pack(fill="x")
-        reorder_row = ttk.Frame(queue_actions)
+        queue_advanced = ttk.Frame(queue_actions)
+        queue_advanced.pack(fill="x")
+        reorder_row = ttk.Frame(queue_advanced)
         reorder_row.pack(fill="x", pady=(5, 0))
         ttk.Button(
             reorder_row, text="Up", command=lambda: self._move_cleanup_folders(-1)
@@ -725,10 +731,10 @@ class PhotoSiftApp:
             reorder_row, text="Down", command=lambda: self._move_cleanup_folders(1)
         ).pack(side="left", fill="x", expand=True, padx=(5, 0))
         ttk.Button(
-            queue_actions, text="Skip / Include", command=self._toggle_cleanup_skip
+            queue_advanced, text="Skip / Include", command=self._toggle_cleanup_skip
         ).pack(fill="x", pady=(5, 0))
         ttk.Button(
-            queue_actions, text="Clear", command=self._clear_cleanup_folders
+            queue_advanced, text="Clear", command=self._clear_cleanup_folders
         ).pack(fill="x", pady=(5, 0))
         self.cleanup_queue_list.bind(
             "<<ListboxSelect>>", self._select_cleanup_queue_item
@@ -751,17 +757,35 @@ class PhotoSiftApp:
         controls.columnconfigure(1, weight=1)
 
         policy_row = ttk.Frame(tab)
-        policy_row.pack(fill="x", pady=(6, 0))
         for label, variable in (
-            ("Keep photo-like images", self.keep_photo_like_var),
-            ("Forwards to Deletion", self.deletion_for_forwards_var),
-            ("Exact duplicates to Deletion", self.deletion_for_duplicates_var),
+            ("Classify photo-like images as Important", self.keep_photo_like_var),
+            ("Classify forwarded graphics as Deletion", self.deletion_for_forwards_var),
+            ("Classify extra exact copies as Deletion", self.deletion_for_duplicates_var),
         ):
             ttk.Checkbutton(policy_row, text=label, variable=variable).pack(
-                side="left", padx=(0, 8)
+                anchor="w"
             )
         summary_row = ttk.Frame(tab)
         summary_row.pack(fill="x", pady=(8, 6))
+        advanced_visible = tk.BooleanVar(value=False)
+
+        def toggle_advanced() -> None:
+            if advanced_visible.get():
+                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row):
+                    widget.grid()
+                queue_advanced.pack(fill="x")
+                policy_row.pack(before=summary_row, fill="x", pady=(6, 0))
+            else:
+                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row):
+                    widget.grid_remove()
+                queue_advanced.pack_forget()
+                policy_row.pack_forget()
+
+        ttk.Checkbutton(
+            controls, text="Advanced options", variable=advanced_visible,
+            command=toggle_advanced,
+        ).grid(row=0, column=2, sticky="e")
+        toggle_advanced()
         ttk.Label(summary_row, textvariable=self.cleanup_status_var).pack(side="left")
         self.show_progress_button = ttk.Button(
             summary_row,
@@ -1478,7 +1502,7 @@ class PhotoSiftApp:
             for folder in self._cleanup_folders
             if folder not in self._skipped_cleanup_folders
         )
-        if not folders:
+        if not folders and not self._cleanup_folders:
             current = self.cleanup_var.get().strip()
             if current:
                 folders = (Path(current).expanduser().resolve(),)
@@ -1884,36 +1908,6 @@ class PhotoSiftApp:
             font=("TkDefaultFont", 10, "bold"),
         ).pack(anchor="w")
         layout_var = tk.StringVar(value="external" if multiple_sources else "nested")
-        ttk.Radiobutton(
-            frame,
-            text="Inside each existing folder (recommended)",
-            variable=layout_var,
-            value="nested",
-            state="disabled" if multiple_sources else "normal",
-        ).pack(anchor="w", pady=(4, 0))
-        ttk.Label(
-            frame,
-            text="Album/Trip/photo.jpg  ->  Album/Trip/safe/photo.jpg",
-            style="Status.TLabel",
-        ).pack(anchor="w", padx=(24, 0))
-        ttk.Radiobutton(
-            frame,
-            text="One set of folders in the selected root",
-            variable=layout_var,
-            value="root",
-            state="disabled" if multiple_sources else "normal",
-        ).pack(anchor="w", pady=(6, 0))
-        ttk.Label(
-            frame,
-            text="Album/Trip/photo.jpg  ->  safe/Album/Trip/photo.jpg",
-            style="Status.TLabel",
-        ).pack(anchor="w", padx=(24, 0))
-        ttk.Radiobutton(
-            frame,
-            text="A separate destination folder",
-            variable=layout_var,
-            value="external",
-        ).pack(anchor="w", pady=(6, 0))
         if multiple_sources:
             ttk.Label(
                 frame,
@@ -1927,7 +1921,8 @@ class PhotoSiftApp:
             ).pack(anchor="w", padx=(24, 0), pady=(3, 0))
         destination_var = tk.StringVar()
         destination_row = ttk.Frame(frame)
-        destination_row.pack(fill="x", padx=(24, 0), pady=(4, 0))
+        if multiple_sources:
+            destination_row.pack(fill="x", pady=(4, 0))
         ttk.Entry(
             destination_row, textvariable=destination_var, state="readonly"
         ).pack(side="left", fill="x", expand=True)
@@ -1946,39 +1941,55 @@ class PhotoSiftApp:
             destination_row, text="Choose folder...", command=choose_destination
         ).pack(side="left", padx=(8, 0))
 
-        ttk.Label(
-            frame,
-            text="What should happen to the files?",
-            font=("TkDefaultFont", 10, "bold"),
-        ).pack(anchor="w", pady=(14, 0))
+        if not multiple_sources:
+            ttk.Label(frame, text="Default destination: inside each source folder").pack(anchor="w")
+        ttk.Label(frame, text="Default action: Copy files and keep originals").pack(anchor="w")
+        advanced = ttk.Frame(frame)
+        show_advanced = tk.BooleanVar(value=False)
+
+        def toggle_advanced() -> None:
+            if show_advanced.get():
+                advanced.pack(fill="x")
+            else:
+                advanced.pack_forget()
+
+        ttk.Checkbutton(
+            frame, text="Advanced options", variable=show_advanced,
+            command=toggle_advanced,
+        ).pack(anchor="w", pady=(8, 0))
+        if not multiple_sources:
+            for label, layout in (
+                ("Inside each source folder", "nested"),
+                ("One set of folders in the source root", "root"),
+                ("Separate destination folder", "external"),
+            ):
+                ttk.Radiobutton(
+                    advanced, text=label, variable=layout_var, value=layout,
+                ).pack(anchor="w")
+            destination_row.pack(in_=advanced, fill="x", pady=(4, 0))
         mode_var = tk.StringVar(value="copy")
         ttk.Radiobutton(
-            frame,
+            advanced,
             text="Copy files (recommended; originals remain where they are)",
             variable=mode_var,
             value="copy",
         ).pack(anchor="w")
         ttk.Radiobutton(
-            frame,
+            advanced,
             text="Move files (removes them from their current locations)",
             variable=mode_var,
             value="move",
         ).pack(anchor="w", pady=(6, 0))
 
-        visual_subfolders_var = tk.BooleanVar(value=True)
+        visual_subfolders_var = tk.BooleanVar(value=False)
         ttk.Checkbutton(
-            frame,
+            advanced,
             text=(
                 "Create Photo-like, Document-like, Forwarded graphics, and "
                 "Uncertain subfolders"
             ),
             variable=visual_subfolders_var,
         ).pack(anchor="w", pady=(14, 0))
-        ttk.Label(
-            frame,
-            text="Example: review/document-like/receipt.jpg",
-            style="Status.TLabel",
-        ).pack(anchor="w", padx=(24, 0))
 
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
 
@@ -2002,16 +2013,22 @@ class PhotoSiftApp:
                     parent=dialog,
                 )
                 return
-            if mode == "move" and not messagebox.askyesno(
-                "Confirm moving files",
-                "Move every analysed image into safe, review, or delete subfolders? "
-                "Files will no longer remain at their current paths.",
-                parent=dialog,
-            ):
-                return
-            root = self.cleanup_var.get().strip()
             recommendations = tuple(self._recommendations.values())
             decisions = dict(self._decisions)
+            visual_subfolders = visual_subfolders_var.get()
+            if mode == "move":
+                unreviewed = sum(item.image.path not in decisions for item in recommendations)
+                sources = "\n".join(str(root) for root in roots)
+                target = destination if layout == "external" else "The source folders listed above"
+                if not messagebox.askyesno(
+                    "Confirm moving files",
+                    f"Move {len(recommendations):,} files? {unreviewed:,} have no saved "
+                    "decision and will use PhotoSift's classifications.\n\n"
+                    f"Sources:\n{sources}\n\nDestination:\n{target}\n\n"
+                    "Moved files will leave their current locations.",
+                    parent=dialog, default="no",
+                ):
+                    return
             dialog.destroy()
 
             def organize_all(progress, cancel_event, pause_controller):
@@ -2042,7 +2059,7 @@ class PhotoSiftApp:
                         layout=layout,  # type: ignore[arg-type]
                         destination_root=destination or None,
                         source_prefix=label if len(roots) > 1 else None,
-                        visual_subfolders=visual_subfolders_var.get(),
+                        visual_subfolders=visual_subfolders,
                         progress=progress,
                         cancel_event=cancel_event,
                         pause_controller=pause_controller,
@@ -2072,7 +2089,11 @@ class PhotoSiftApp:
                 ),
             )
 
-        ttk.Button(buttons, text="Create folders", command=begin).pack(side="right", padx=8)
+        submit = ttk.Button(buttons, text="Copy files", command=begin)
+        submit.pack(side="right", padx=8)
+        mode_var.trace_add(
+            "write", lambda *_: submit.configure(text="Move files" if mode_var.get() == "move" else "Copy files")
+        )
 
     def _segregation_finished(self, result: SegregationResult) -> None:
         action = "Copied" if result.mode == "copy" else "Moved"
@@ -2260,7 +2281,7 @@ class PhotoSiftApp:
         ttk.Button(footer, text="Close", command=window.destroy).pack(side="right")
         trash_button = ttk.Button(
             footer,
-            text="Move to Recycle Bin",
+            text="Continue to confirmation...",
             command=lambda: self._refresh_plan_for_trash(plan, window),
         )
         trash_button.pack(side="right", padx=8)
@@ -2328,13 +2349,33 @@ class PhotoSiftApp:
                 )
             if not fresh.can_execute:
                 raise ValueError("The refreshed safety audit contains blockers.")
+            displayed_issues = {item.image.path: item.issues for item in displayed_plan.items}
+            if any(item.issues != displayed_issues[item.image.path] for item in fresh.items):
+                raise ValueError("Safety findings changed. Close this window and review a new plan.")
             return fresh
 
         def move_fresh_plan(fresh: DeletionPlan) -> None:
-            # The review window already showed every warning, so pressing
-            # "Move to Recycle Bin" there is the user's acceptance of them.
+            count = len(fresh.items)
+            if fresh.warning_count and not messagebox.askyesno(
+                "Acknowledge safety warnings",
+                f"The fresh audit found {fresh.warning_count} warning(s). "
+                "Have you reviewed and accepted these warnings?",
+                parent=plan_window, default="no",
+            ):
+                return
+            value = simpledialog.askstring(
+                "Confirm Recycle Bin",
+                f"Move {count:,} files ({format_bytes(fresh.total_bytes)}) to the Recycle Bin?\n\n"
+                f"Source: {fresh.cleanup_root}\n\nType {confirmation_phrase(count)} to confirm.",
+                parent=plan_window,
+            )
+            if value is None:
+                return
+            if not confirmation_matches(value, count):
+                messagebox.showwarning("Confirmation did not match", "Check the phrase and try again.", parent=plan_window)
+                return
             self._run_background(
-                lambda: move_plan_to_trash(fresh, database, allow_warnings=True),
+                lambda: move_plan_to_trash(fresh, database, allow_warnings=bool(fresh.warning_count)),
                 lambda result: self._trash_finished(result, plan_window),
             )
 
