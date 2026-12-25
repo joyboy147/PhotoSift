@@ -8,9 +8,9 @@ OpenCV Model Zoo:
 - [`face_recognition_sface_2021dec.onnx`](https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx)
 - [`text_detection_en_ppocrv3_2023may.onnx`](https://github.com/opencv/opencv_zoo/raw/main/models/text_detection_ppocr/text_detection_en_ppocrv3_2023may.onnx)
 
-Download all three and place them directly in this directory. See the main
-[`README.md`](../README.md#3-download-the-local-ai-models) for Linux and Windows
-commands, the expected directory layout, checksums, and troubleshooting.
+Use the downloader in the [source setup guide](../docs/development.md#run-from-source)
+to verify and install all three models. For manual setup, place the files
+directly in this directory and compare their checksums below.
 
 The locally tested SHA-256 checksums are:
 

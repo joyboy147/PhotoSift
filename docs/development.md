@@ -50,25 +50,6 @@ flowchart LR
     J --> K[OS recycle bin]
 ```
 
-The application is intentionally split into small, testable layers:
-
-```text
-src/smart_cleanup/
-├── scanner.py        # recursive discovery, validation, and hashing
-├── faces.py          # YuNet detection and SFace embeddings
-├── content.py        # PP-OCR text-layout analysis
-├── backends.py       # local inference backend contract and CPU reference backend
-├── performance.py    # local-only stage timing and benchmark measurements
-├── enrollment.py     # reference-folder face clustering
-├── cleanup.py        # explainable cleanup recommendations
-├── decisions.py      # persistent user overrides
-├── segregation.py    # safe copy/move organization
-├── deletion.py       # audited recycle-bin safety layer
-├── database.py       # idempotent SQLite schema
-├── gui.py            # Tkinter desktop interface
-└── cli.py            # command-line workflows
-```
-
 The CPU pipeline discovers files incrementally, bounds its in-flight hashing and
 validation work, batches SQLite writes, decodes each cleanup image once for the
 OpenCV backend, and reuses per-image face/content caches after interruption.
@@ -81,8 +62,7 @@ uv run python scripts/benchmark_pipeline.py --images 1000 --workers 4
 
 It creates its data in a temporary directory and does not use personal photos.
 
-For product rationale and planned improvements, read
-[PROJECT_PLAN.md](../PROJECT_PLAN.md).
+See the [current roadmap](../improvements.md) and the [original product plan](../PROJECT_PLAN.md).
 
 ## Contributing
 
@@ -97,16 +77,6 @@ Good places to contribute include:
 - performance and cache behavior on large or nested folders;
 - clearer explanations, documentation, and translations;
 - safety-preserving tests for copy, move, and recycle-bin workflows.
-
-### Development setup
-
-```bash
-git clone https://github.com/joyboy147/PhotoSift.git
-cd PhotoSift
-uv sync --locked
-uv run python scripts/download_models.py
-uv run python -m unittest discover -s tests -v
-```
 
 Before opening a pull request:
 

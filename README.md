@@ -17,11 +17,10 @@ The release includes the models and runs on a CPU. For a source install, see the
 ## Quick start
 
 1. **People.** Choose a reference folder, click **Find people**, then protect
-   the groups you recognize. Use **Select all** after checking the groups if
-   you want to protect them together.
+   the groups you recognize. **Protect selected** protects each selected group
+   separately. Use **Merge selected** only for groups showing the same person.
 2. **Review.** Click **Add folder**, then **Analyze photos**. Check the
-   classifications and mark any changes. Use the visual-type filter and
-   **Select visible batch** to review similar items together.
+   classifications and mark any changes.
 3. **Organize.** Start with **Copy** to sort files into `safe`, `review`, and
    `delete` folders while keeping your originals.
 
@@ -29,8 +28,8 @@ The release includes the models and runs on a CPU. For a source install, see the
 
 ## What happens to your photos
 
-- Analysis runs locally. Photo paths, face data, and decisions are stored in a
-  local database.
+- Analysis runs locally. The database stores paths, face measurements, and
+  decisions. Original photos stay in their folders.
 - Uncertain images go to **Review**. A missed face alone never puts a photo in
   **Deletion**.
 - **Deletion** is PhotoSift’s classification. **Delete** records your decision.

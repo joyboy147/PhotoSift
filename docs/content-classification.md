@@ -1,8 +1,10 @@
 # Text and document classification
 
-PhotoSift separates **what an image looks like** from **what the user wants to
-do with it**. The visual type is an organization aid; Important, Review, and
-Delete remain the review decision.
+| Field | What it means |
+| --- | --- |
+| Visual type | An estimate of the image's layout, used for filtering and sorting. |
+| Classification | PhotoSift's recommendation: Important, Review, or Deletion. |
+| Your decision | Your saved choice: Important, Review, or Delete. It takes precedence during organization. |
 
 | Visual type | Meaning | Normal classification |
 | --- | --- | --- |
@@ -13,43 +15,30 @@ Delete remain the review decision.
 
 ## Priority rules
 
-1. A confident protected-person match remains Important regardless of visual
-   type.
-2. Analysis failures and uncertain evidence remain Review.
+1. Analysis failures default to Review. Otherwise, a confident protected-person
+   match takes priority over the text and lighting rules.
+2. Uncertain evidence defaults to Review unless stronger evidence applies.
 3. Document-like images remain Review unless the user makes a decision or a
    separate exact-duplicate rule applies.
-4. A high-confidence forwarded graphic may be suggested for Delete.
+4. A high-confidence forwarded graphic can be classified as Deletion if the
+   rule is enabled, no face was detected, and no higher-priority rule applies.
 5. Exact duplicates retain one copy; only redundant byte-identical copies are
-   suggested for deletion by the duplicate rule.
+   classified as Deletion by the duplicate rule when enabled. This rule runs
+   after face and text classification.
 6. User decisions override recommendations and are never inferred from visual
    type alone.
 
 PhotoSift does not perform semantic reading to decide whether a newspaper
 article, certificate, or message is personally valuable. A relevant article and
 an irrelevant forwarded article can have the same appearance. The product
-accepts this limitation and keeps Delete as a visible, reversible review bucket
-before the separate recycle-bin safety audit.
+leaves the choice to the user. The `delete` folder is a sorting bucket, and
+the Recycle Bin requires a separate safety audit.
 
 ## Large-folder workflow
 
-Use the Visual type filter to inspect a representative portion of a group. The
-existing `Ctrl+A` shortcut selects all currently visible rows, allowing the user
-to mark that filtered group Important, Review, or Delete in bulk. Borderline
-images can be handled individually.
-
-When organizing, the optional secondary layout produces paths such as:
-
-```text
-safe/photo-like/family.jpg
-safe/document-like/certificate.png
-review/document-like/receipt.jpg
-review/uncertain/faint-note.png
-delete/forwarded-graphics/quotation.png
-```
-
-The subfolder does not change the primary decision. Copy mode remains the
-recommended first run, existing destinations are never overwritten, and the
-`delete` folder does not itself delete files.
+Filter by visual type and inspect the results before applying a batch decision.
+`Ctrl+A` selects all visible rows, including any misclassified images in that
+filter. See [desktop usage](usage.md#review-classifications).
 
 ## Current heuristic boundaries
 

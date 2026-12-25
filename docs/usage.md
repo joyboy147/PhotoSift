@@ -1,21 +1,14 @@
 # Desktop and CLI reference
 
-## Review options
+## People
+
+Choose a reference folder, select **Find people**, then protect the groups you recognize. Cleanup requires at least one protected person. Use **Merge selected** only when groups show the same person.
 
 ## Review classifications
 
-Add one or more cleanup folders to the queue, inspect the reason behind each
-classification, and override it when needed. Protected-person matches take priority over meme or
-quotation classifications. A separate visual type—Photo-like, Document-like,
-Forwarded graphic, or Uncertain—helps you filter a large result set and apply a
-decision to the visible group with `Ctrl+A`.
+Add folders and select **Analyze photos**. Check the reasons behind the classifications and mark your decisions. Use the visual-type filter and **Select visible batch** for bulk decisions after checking the items. A visual type is an estimate.
 
-Use **Advanced options** to reorder or skip queued folders. You can remove a
-folder from the main queue controls. Completed
-folders are marked `Done`; PhotoSift never assumes a folder is unchanged, while
-cached analysis avoids repeating expensive inference on unchanged images.
-
-
+Use **Advanced options** to reorder or skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
 
 ## Organize safely
 
@@ -32,52 +25,9 @@ a destination before analysis. PhotoSift copies classifications only after the
 complete folder queue finishes; originals remain untouched and `delete` is
 still a review folder, not permanent deletion.
 
-## CPU and optional GPU modes
+## Processing mode
 
-> [!NOTE]
-> **CUDA is not required to use PhotoSift.** The normal Windows and Linux
-> downloads run on the CPU and are suitable for most photo libraries. CUDA is
-> an optional advanced setup for NVIDIA users who process unusually large
-> collections; it is not bundled with the release and may require several
-> gigabytes of developer dependencies while it is being built.
-
-Open **Settings → Performance** to choose:
-
-- **Automatic:** uses a compatible local GPU when one has been installed
-  separately; otherwise it uses CPU. If GPU inference fails during cleanup,
-  the current operation retries locally on CPU.
-- **CPU (recommended for most users):** works out of the box with the normal
-  Windows and Linux release packages and needs no CUDA toolkit or cuDNN.
-- **GPU:** requires an NVIDIA GPU, a working driver, and an OpenCV build compiled
-  with CUDA DNN support. PhotoSift refuses this mode with an actionable message
-  when those requirements are not met.
-
-The standard release is CPU-first and does not bundle CUDA, cuDNN, a compiler,
-or a second GPU-specific application archive. The `opencv-python-headless`
-package from PyPI does not include CUDA, so GPU users currently need a compatible
-custom OpenCV build. DirectML was evaluated for Windows but is not shipped yet:
-its preprocessing and output parity must be verified before it can safely
-replace the reference pipeline. CPU and GPU processing are both fully local.
-
-Run `uv run photosift doctor` to see which backends this installation can use.
-For NVIDIA problems, first confirm `nvidia-smi` works, then confirm OpenCV's build
-information reports `NVIDIA CUDA: YES`. Selecting CPU is the supported fallback.
-
-Linux developers with CUDA, cuDNN, GCC 13, CMake, and Ninja installed can build
-a project-local CUDA OpenCV for an RTX 4050 (`sm_89`) with:
-
-```bash
-scripts/build_opencv_cuda.sh
-```
-
-The build is stored under ignored `build/opencv-cuda` output and installs into
-the current `.venv`; it does not change PhotoSift's standard CPU release
-dependency. Re-running `uv sync --reinstall-package opencv-python-headless`
-restores the ordinary CPU wheel.
-See the [optional CUDA guide](optional-cuda.md) before installing the large
-development toolchain or distributing a GPU-specific build.
-For repeatable large-library measurements and release qualification, see
-[Performance validation](performance-validation.md).
+Standard packages run on CPU. For optional NVIDIA acceleration, see the [CUDA guide](optional-cuda.md). Use `uv run photosift doctor` to check which modes are available.
 
 ## Keyboard shortcuts
 

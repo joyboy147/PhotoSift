@@ -18,10 +18,9 @@ trash handlers.
 
 ## Reporting a vulnerability
 
-Do not include private photos, face embeddings, tokens, database files, or other
-sensitive data in a public issue. Provide minimal reproduction steps using
-synthetic files. Until a private reporting channel is configured, describe the
-issue without sensitive attachments and request a private contact method.
+Use [GitHub private vulnerability reporting](https://github.com/joyboy147/PhotoSift/security/advisories/new).
+Provide a minimal reproduction with synthetic files. Keep private photos, face
+embeddings, credentials, and database files out of reports.
 
 ## Public-repository checks
 

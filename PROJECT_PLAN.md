@@ -1,5 +1,9 @@
 # PhotoSift
 
+> Historical design proposal. Features, frameworks, paths, and phases below
+> describe the original plan. See [the current developer guide](docs/development.md)
+> and [open work](improvements.md) for the current project.
+
 ## 1. Problem statement
 
 People accumulate thousands of images from messaging applications, downloads, screenshots, cameras, email, and file transfers. These collections contain a mixture of personal memories, family photos, useful documents, memes, duplicates, blurry images, obsolete screenshots, advertisements, and other low-value content.

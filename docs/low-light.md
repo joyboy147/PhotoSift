@@ -27,7 +27,10 @@ Embeddings are computed from the original pixels, not the brightened copy.
 Two public-domain portraits (NASA astronaut, Grace Hopper) and 24 face-free
 scikit-image samples, synthetically darkened (gamma 1.6 and six exposure
 levels), with noise (sigma 0, 3, 7) at four sizes (640 to 96 px).
-Only samples classed as low light are counted.
+Only samples classed as low light are counted. These are historical figures.
+The exact source versions and model hashes for that run were not recorded, so
+the numbers should not be treated as a reproducible baseline for the current
+0.875 default.
 
 | | Missed faces | Images with false faces |
 | --- | --- | --- |

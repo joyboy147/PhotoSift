@@ -43,13 +43,14 @@ synthetic data and have passed the public-safety check.
 - Two workers between 2 and 4 GiB.
 - At most four workers on normal-memory systems.
 - At most twice the worker count in flight.
-- ETA remains `Calculating...` until at least five seconds, five samples, and
-  five percent of a stage have completed.
+- ETA remains `Calculating...` until at least 12 seconds, five samples, and
+  eight percent of a stage have completed.
 - Byte-based ETA is used for hashing and file organization when byte totals are
   known; file-based ETA is used for inference.
 
-These defaults favour predictable memory and disk use. The benchmark command
-accepts explicit worker limits for controlled experiments.
+See [worker limits](../src/smart_cleanup/runtime.py) and
+[ETA defaults](../src/smart_cleanup/progress.py) for the implementation.
+The benchmark accepts explicit worker limits.
 
 ## CPU baseline and optional CUDA
 

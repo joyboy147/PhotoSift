@@ -41,7 +41,8 @@ Git. Read `models/README.md` before changing model sources or versions.
 - `src/smart_cleanup/gui.py`: Tkinter application
 - `src/smart_cleanup/cli.py`: command-line workflows
 - `tests/`: deterministic unit and integration tests
-- `PROJECT_PLAN.md`: product and architecture rationale
+- `docs/development.md`: current architecture and setup
+- `PROJECT_PLAN.md`: historical product proposal
 
 ## Setup and common commands
 
