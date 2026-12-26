@@ -415,7 +415,13 @@ class PhotoSiftApp:
                 DUPLICATE_LINK_TAG, **duplicate_colours(theme)
             )
         if hasattr(self, "cleanup_queue_list"):
-            self.cleanup_queue_list.configure(**listbox_colours(theme))
+            colours = listbox_colours(theme)
+            self.cleanup_queue_list.configure(**colours)
+            self.review_menu.configure(
+                background=colours["background"], foreground=colours["foreground"],
+                activebackground=colours["selectbackground"],
+                activeforeground=colours["selectforeground"],
+            )
 
     @staticmethod
     def _wrap_to(label: ttk.Label, container: tk.Misc, margin: int = 36) -> None:
@@ -1011,37 +1017,22 @@ class PhotoSiftApp:
             command=lambda: self._set_cleanup_decision("delete"),
         )
         self.delete_select_button.pack(side="left")
-        selection_row = ttk.Frame(actions)
-        self.review_button = ttk.Button(
-            selection_row, text="Send to Review",
-            command=lambda: self._set_cleanup_decision("review"),
+        more_actions = ttk.Menubutton(decision_row, text="More options")
+        more_actions.pack(side="right", padx=(0, 8))
+        self.review_menu = tk.Menu(more_actions, tearoff=False, postcommand=self._update_review_menu)
+        more_actions.configure(menu=self.review_menu)
+        self.review_menu.add_command(
+            label="Send to Review", command=lambda: self._set_cleanup_decision("review"),
         )
-        self.clear_decision_button = ttk.Button(
-            selection_row, text="Clear decision", command=self._clear_cleanup_decision,
+        self.review_menu.add_command(label="Clear decision", command=self._clear_cleanup_decision)
+        self.review_menu.add_separator()
+        self.review_menu.add_command(label="Select all filtered (0)", command=self._select_visible_batch)
+        self.review_menu.add_checkbutton(
+            label="Show only undecided", variable=self.unmarked_only_var, command=self._render_cleanup,
         )
-        more_actions = tk.BooleanVar(value=False)
-
-        def show_more_actions() -> None:
-            if more_actions.get():
-                selection_row.pack(fill="x", pady=(6, 0))
-            else:
-                selection_row.pack_forget()
-
-        _text_toggle(
-            decision_row, more_actions, "More options", "Fewer options", show_more_actions,
-        ).pack(side="right", padx=(0, 8))
-        self.select_filtered_label = tk.StringVar(value="Select all filtered")
-        ttk.Button(
-            selection_row, textvariable=self.select_filtered_label, command=self._select_visible_batch
+        self.review_menu.add_command(
+            label="Review possible memes and quotes", command=self._review_likely_forwards,
         )
-        _text_toggle(
-            selection_row, self.unmarked_only_var,
-            "Show only undecided", "Include decided photos", self._render_cleanup,
-        )
-        ttk.Button(
-            selection_row, text="Review possible memes and quotes", command=self._review_likely_forwards
-        )
-        self._wrap_controls(selection_row)
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
         self._update_folder_controls()
@@ -1998,7 +1989,16 @@ class PhotoSiftApp:
 
     def _update_filtered_count(self) -> None:
         count = len(self.cleanup_tree.get_children())
-        self.select_filtered_label.set(f"Select all filtered ({count:,})")
+        self.review_menu.entryconfigure(3, label=f"Select all filtered ({count:,})")
+
+    def _update_review_menu(self) -> None:
+        selected = bool(self.cleanup_tree.selection())
+        state = "normal" if selected and not self.keep_button.instate(["disabled"]) else "disabled"
+        for index in (0, 1):
+            self.review_menu.entryconfigure(index, state=state)
+        self.review_menu.entryconfigure(
+            3, state="normal" if self.cleanup_tree.get_children() else "disabled",
+        )
 
     def _insert_cleanup_rows(self, rows) -> None:
         selected_filter = {
@@ -2638,8 +2638,10 @@ class PhotoSiftApp:
         if not plan.can_execute:
             trash_button.configure(state="disabled")
 
+        table = ttk.Frame(window)
+        table.pack(fill="both", expand=True, padx=10, pady=(0, 10))
         columns = ("category", "size", "issues", "path")
-        tree = ttk.Treeview(window, columns=columns, show="tree headings")
+        tree = ttk.Treeview(table, columns=columns, show="tree headings")
         tree.heading("#0", text="Status")
         tree.heading("category", text="Classification")
         tree.heading("size", text="Size")
@@ -2648,8 +2650,8 @@ class PhotoSiftApp:
         tree.column("#0", width=85, stretch=False)
         tree.column("category", width=155, stretch=False)
         tree.column("size", width=80, stretch=False)
-        tree.column("issues", width=360)
-        tree.column("path", width=400)
+        tree.column("issues", width=360, minwidth=280)
+        tree.column("path", width=400, minwidth=300)
         for tag, colours in audit_colours().items():
             tree.tag_configure(tag, **colours)
         for index, item in enumerate(plan.items):
@@ -2675,10 +2677,14 @@ class PhotoSiftApp:
                 ),
                 tags=(tag,),
             )
-        scrollbar = ttk.Scrollbar(window, orient="vertical", command=tree.yview)
-        tree.configure(yscrollcommand=scrollbar.set)
-        tree.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=(0, 10))
-        scrollbar.pack(side="left", fill="y", pady=(0, 10))
+        vertical = ttk.Scrollbar(table, orient="vertical", command=tree.yview)
+        horizontal = ttk.Scrollbar(table, orient="horizontal", command=tree.xview)
+        tree.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+        tree.grid(row=0, column=0, sticky="nsew")
+        vertical.grid(row=0, column=1, sticky="ns")
+        horizontal.grid(row=1, column=0, sticky="ew")
+        table.rowconfigure(0, weight=1)
+        table.columnconfigure(0, weight=1)
 
     def _refresh_plan_for_trash(
         self, displayed_plan: DeletionPlan, plan_window: tk.Toplevel
@@ -2704,6 +2710,8 @@ class PhotoSiftApp:
             return fresh
 
         def move_fresh_plan(fresh: DeletionPlan) -> None:
+            if not plan_window.winfo_exists():
+                return
             count = len(fresh.items)
             if fresh.warning_count and not messagebox.askyesno(
                 "Acknowledge safety warnings",
@@ -2762,9 +2770,7 @@ class PhotoSiftApp:
             self.merge_button,
             self.ignore_button,
             self.keep_button,
-            self.review_button,
             self.delete_select_button,
-            self.clear_decision_button,
             self.plan_button,
             self.segregate_button,
         ):
@@ -2817,10 +2823,7 @@ class PhotoSiftApp:
             frame = ttk.Frame(self._scan_progress_slot, padding=(0, 5))
             frame.pack(fill="x")
             dialog = frame
-            for action in (
-                self.keep_button, self.review_button, self.delete_select_button,
-                self.clear_decision_button,
-            ):
+            for action in (self.keep_button, self.delete_select_button):
                 action.configure(state="normal")
         else:
             dialog = tk.Toplevel(self.root)
@@ -3068,18 +3071,18 @@ class PhotoSiftApp:
                 try:
                     if succeeded:
                         callback(value)
-                    elif isinstance(value, OperationCancelled):
-                        if self._recommendations:
+                    else:
+                        cancelled = isinstance(value, OperationCancelled)
+                        if callback == self._cleanup_queue_finished and self._recommendations:
                             self._cleanup_base_status = (
-                                self._cleanup_base_status.replace(
-                                    "Analysis in progress",
-                                    "Partial results - analysis cancelled",
-                                )
+                                "Partial results - scan cancelled" if cancelled
+                                else "Partial results - scan did not finish"
                             )
                             self._update_decision_summary()
-                        messagebox.showinfo("Operation cancelled", str(value))
-                    else:
-                        messagebox.showerror("Operation failed", str(value))
+                        if cancelled:
+                            messagebox.showinfo("Operation cancelled", str(value))
+                        else:
+                            messagebox.showerror("Operation failed", str(value))
                 except Exception as error:
                     messagebox.showerror("Could not display result", str(error))
         except queue.Empty:

@@ -166,6 +166,35 @@ class DeletionPlanTests(unittest.TestCase):
             self.assertEqual((mode, status), ("trash", "completed"))
             self.assertEqual(DecisionStore(database).load([selected]), {})
 
+    def test_trash_stops_if_retained_copy_changes_during_batch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            keep, first, second = (root / name for name in ("a.png", "b.png", "c.png"))
+            Image.new("RGB", (20, 20), "red").save(keep)
+            for item in (first, second):
+                item.write_bytes(keep.read_bytes())
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root, database,
+                {"a.png": "important", "b.png": "suggested_for_deletion", "c.png": "suggested_for_deletion"},
+            )
+            store = DecisionStore(database)
+            for item in scan_folder(root).images:
+                if item.path != keep:
+                    store.set(item, "delete")
+            plan = build_deletion_plan(root, database)
+
+            def trash(path):
+                Path(path).unlink()
+                Image.new("RGB", (20, 20), "blue").save(keep)
+
+            result = move_plan_to_trash(plan, database, trash=trash)
+
+            self.assertEqual(result.trashed, (first,))
+            self.assertEqual(len(result.failed), 1)
+            self.assertTrue(second.is_file())
+            self.assertEqual(store.load(scan_folder(root).images), {second: "delete"})
+
     def test_confirmation_phrase_is_exact_and_counted(self) -> None:
         self.assertEqual(confirmation_phrase(1), "MOVE 1 FILE")
         self.assertEqual(confirmation_phrase(3), "MOVE 3 FILES")

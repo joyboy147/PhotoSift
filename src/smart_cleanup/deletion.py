@@ -26,6 +26,7 @@ class DeletionPlanItem:
     image: ImageRecord
     recommendation_category: str | None
     issues: tuple[PlanIssue, ...]
+    retained_copies: tuple[Path, ...] = ()
 
     @property
     def has_blocker(self) -> bool:
@@ -128,6 +129,14 @@ def build_deletion_plan(
         by_hash[image.content_hash].append(image)
     selected_hash_counts = Counter(item.content_hash for item in selected)
 
+    kept_by_hash = {
+        content_hash: tuple(
+            copy.path for copy in by_hash[content_hash]
+            if (copy.path, copy.content_hash) not in selected_keys
+        )
+        for content_hash in selected_hash_counts
+    }
+
     items: list[DeletionPlanItem] = []
     for image in sorted(selected, key=lambda item: str(item.path)):
         recommendation = recommendations.get((image.path, image.content_hash))
@@ -186,10 +195,7 @@ def build_deletion_plan(
                 None,
             )
             if retained is not None:
-                kept_paths = {
-                    copy.path for copy in identical
-                    if (copy.path, copy.content_hash) not in selected_keys
-                }
+                kept_paths = kept_by_hash[image.content_hash]
                 if retained not in kept_paths:
                     issues.append(
                         PlanIssue(
@@ -207,6 +213,7 @@ def build_deletion_plan(
                 image=image,
                 recommendation_category=category,
                 issues=tuple(issues),
+                retained_copies=kept_by_hash[image.content_hash],
             )
         )
 
@@ -246,6 +253,13 @@ def record_dry_run(plan: DeletionPlan, database_path: str | Path) -> int:
             ),
         )
         return operation_id
+
+
+def _still_matches(path: Path, content_hash: str) -> bool:
+    try:
+        return path.resolve() == path and path.is_file() and sha256_file(path) == content_hash
+    except (OSError, RuntimeError):
+        return False
 
 
 def move_plan_to_trash(
@@ -310,11 +324,17 @@ def move_plan_to_trash(
     for item in plan.items:
         path = item.image.path
         try:
+            if path.resolve() != path:
+                raise ValueError("file location changed after the plan was created")
             if not path.is_file():
                 raise FileNotFoundError("file no longer exists")
             current_hash = sha256_file(path)
             if current_hash != item.image.content_hash:
                 raise ValueError("file content changed after the plan was created")
+            if item.retained_copies and not any(
+                _still_matches(copy, item.image.content_hash) for copy in item.retained_copies
+            ):
+                raise ValueError("no identical retained copy is still available")
             trash(str(path))
         except Exception as error:
             message = str(error)
