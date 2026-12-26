@@ -47,6 +47,8 @@ class FakeContentEngine:
             return ContentSignals(6, 0.1, 0.8, 0.98, True, True)
         if "quote" in name:
             return ContentSignals(4, 0.1, 0.1, 0.98, True, False)
+        if "dense-document" in name:
+            return ContentSignals(7, 0.22, 0.6, 0.98, False, True)
         if "document" in name:
             return ContentSignals(5, 0.14, 0.9, 0.98, False, True)
         return ContentSignals(0, 0.0, 0.0, 0.0, False, False)
@@ -76,6 +78,9 @@ class CleanupTests(unittest.TestCase):
                 (cleanup, "dark-card.png", (35, 35, 35)),
             ):
                 Image.new("RGB", (80, 80), color).save(folder / name)
+            Image.new("RGB", (120, 120), (0, 0, 240)).save(cleanup / "small-face-dense-document.png")
+            Image.new("RGB", (80, 80), (0, 0, 245)).save(cleanup / "large-face-dense-document.png")
+            Image.new("RGB", (120, 120), (245, 0, 0)).save(cleanup / "protected-dense-document.png")
             database = root / "state.sqlite3"
             engine = ColorFaceEngine()
             enrollment = enroll_reference_folder(reference, database, engine)
@@ -96,6 +101,9 @@ class CleanupTests(unittest.TestCase):
                         "document.png": "suggested_for_deletion" if enabled else "review",
                         "protected-document.png": "important",
                         "face-document.png": "review",
+                        "small-face-dense-document.png": "suggested_for_deletion" if enabled else "review",
+                        "large-face-dense-document.png": "review",
+                        "protected-dense-document.png": "important",
                         "no-text.png": "review",
                         "dark-card.png": "suggested_for_deletion" if enabled else "review",
                     },

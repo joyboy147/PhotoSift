@@ -322,6 +322,25 @@ def analyse_cleanup_folder(
                 f"Match similarity: {best_match.similarity:.3f}",
             )
         elif (
+            policy.text_cleanup
+            and observations
+            and not lighting_reasons
+            and content_signals is not None
+            and (content_signals.document_risk or content_signals.likely_text_graphic)
+            and 4 <= content_signals.text_region_count <= 30
+            and content_signals.text_area_ratio >= 0.15
+            and content_signals.mean_text_score >= 0.92
+            and all(
+                face.box[2] * face.box[3] <= 0.015 * image.width * image.height
+                for face in observations
+            )
+        ):
+            category = "suggested_for_deletion"
+            reasons = (
+                "Strong text layout with only small faces; folder text cleanup is enabled",
+                f"Detected text regions: {content_signals.text_region_count}",
+            )
+        elif (
             policy.text_cleanup and not observations and lighting_reasons
             and content_signals is not None
             and (content_signals.document_risk or content_signals.likely_text_graphic)

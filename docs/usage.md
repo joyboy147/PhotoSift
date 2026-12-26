@@ -1,22 +1,27 @@
 # Desktop and CLI reference
 
-## People
+## Protect people first
 
-Choose a reference folder, select **Find people**, then protect the groups you recognize. Cleanup requires at least one protected person. Use **Merge selected** only when groups show the same person.
+Choose a **Reference folder** with examples of people you want to protect, then
+select **Find people**. Confirm at least one face group with **Protect selected**.
+Use **Merge selected** when several groups show the same person.
 
-## Review classifications
+## Scan and review photos
 
-Add folders and select **Analyze photos**. Check the reasons behind the classifications and mark your decisions. Use the visual-type filter and **Select all visible** for bulk decisions after checking the items. A visual type is an estimate.
+Choose **Continue to scan**, add one or more folders, and select **Analyze
+photos**. Results appear in a list as the scan runs. Use **Show photos** to
+switch to thumbnails. **Select all filtered** includes results across thumbnail pages.
 
 Use **Add folder** and **Remove** to choose which folders to scan. Global
 classification rules are under **Settings → Show advanced settings**.
 
-When adding a folder, open **Scan options** to enable **Text cleanup** for
+Select a folder and open **Scan options** to enable **Text cleanup** for
 that folder and its subfolders. It starts off for each new folder. When on,
-clear text-heavy images with no detected face can be classified as Deletion.
-In difficult lighting, this requires stronger text evidence. The Review details
+clear text-heavy images can be suggested for removal. Strong text layouts can
+qualify when every detected face is very small. In difficult lighting, stronger
+text evidence and no detected faces are required. The Review details
 explain when a detected face or weaker text evidence kept an image in Review.
-The folder list shows **Text cleanup: On**. Select a folder and use
+The folder list shows whether **Text cleanup** is on. Select a folder and use
 **Scan options** to change it before the next scan.
 Enable this only for folders where you are comfortable reviewing text-heavy
 images in the Deletion category. Protected-person matches stay protected.
@@ -36,12 +41,12 @@ source folder or choose a separate destination under **Advanced options**.
 Multiple source folders require a separate destination. You can
 optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
 subfolders or switch from Copy to Move under **Advanced options**.
-`Deletion` is an app classification and **Delete** records your decision.
+**Suggested removal** is PhotoSift's recommendation. **Mark for removal** records your decision.
 Choose a source folder in **Organize** before reviewing a Recycle Bin plan.
 Each plan covers one folder and requires a fresh safety audit and a typed
 confirmation.
 
-Copying starts when you confirm it in **Organize**.
+Choose **Continue to organize**, then **Review copy options**. Copying starts after confirmation.
 
 ## Processing mode
 
@@ -54,11 +59,11 @@ custom path via `--database`.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+1`, `Ctrl+2`, `Ctrl+3` | Switch between People, Review, and Organize |
+| `Ctrl+1`, `Ctrl+2`, `Ctrl+3` | Switch between Protect people, Scan and review, and Organize |
 | `Ctrl+O` | Choose the current step's folder |
 | `Ctrl+Enter` | Find people or analyze photos |
-| `Ctrl+A` | Select all visible rows |
-| `Alt+I`, `Alt+R`, `Alt+D` | Keep, Review later, or Mark for deletion |
+| `Ctrl+A` | Select all filtered results or all detected face groups |
+| `Alt+I`, `Alt+R`, `Alt+D` | Keep, Review later, or Mark for removal |
 | `Esc` | Close the active dialog |
 
 There is intentionally no keyboard shortcut that performs a file operation.

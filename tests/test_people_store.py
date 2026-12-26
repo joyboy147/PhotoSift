@@ -33,6 +33,14 @@ class PeopleStoreTests(unittest.TestCase):
             clusters = store.list_clusters()
             self.assertEqual(len(clusters), 2)
             self.assertTrue(all(cluster.decision is None for cluster in clusters))
+            by_path = {cluster.representative_path: cluster for cluster in clusters}
+            for name in ("one.jpg", "two.jpg"):
+                path = root / name
+                self.assertEqual(
+                    store.cluster_face_examples(by_path[path]),
+                    ((path, (0.0, 0.0, 8.0, 8.0)),),
+                )
+
 
             person_id = store.protect_clusters(
                 ["person-001", "person-002"], label="Family member"

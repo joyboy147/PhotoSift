@@ -88,6 +88,27 @@ class PeopleStore:
                 )
             return run_id
 
+    def cluster_face_examples(
+        self, cluster: SavedCluster,
+    ) -> tuple[tuple[Path, tuple[float, float, float, float]], ...]:
+        with connect_database(self.database.path) as connection:
+            rows = connection.execute(
+                """
+                SELECT m.absolute_path, o.box_x, o.box_y, o.box_width, o.box_height
+                FROM enrollment_cluster_members AS m
+                JOIN enrollment_runs AS r ON r.id = m.run_id
+                JOIN face_observations AS o
+                  ON o.content_hash = m.content_hash
+                 AND o.face_index = m.face_index
+                 AND o.model_key = r.model_key
+                WHERE m.run_id = ? AND m.cluster_id = ?
+                ORDER BY (m.absolute_path = ?) DESC, m.confidence DESC, m.absolute_path
+                LIMIT 3
+                """,
+                (cluster.run_id, cluster.cluster_id, str(cluster.representative_path)),
+            ).fetchall()
+        return tuple((Path(path), (x, y, width, height)) for path, x, y, width, height in rows)
+
     def latest_run_id(self) -> int | None:
         with connect_database(self.database.path) as connection:
             row = connection.execute("SELECT MAX(id) FROM enrollment_runs").fetchone()
