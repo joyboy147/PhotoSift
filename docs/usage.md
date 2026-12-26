@@ -6,7 +6,7 @@ Choose a reference folder, select **Find people**, then protect the groups you r
 
 ## Review classifications
 
-Add folders and select **Analyze photos**. Check the reasons behind the classifications and mark your decisions. Use the visual-type filter and **Select visible batch** for bulk decisions after checking the items. A visual type is an estimate.
+Add folders and select **Analyze photos**. Check the reasons behind the classifications and mark your decisions. Use the visual-type filter and **Select all visible** for bulk decisions after checking the items. A visual type is an estimate.
 
 Use **Advanced options** to reorder or skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
 
@@ -17,7 +17,8 @@ the source structure or in a completely separate destination. You can
 optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
 subfolders or switch from Copy to Move under **Advanced options**.
 `Deletion` is an app classification and **Delete** records your decision.
-Sending files to the recycle bin requires a fresh safety audit and a typed
+Choose a source folder in **Organize** before reviewing a Recycle Bin plan.
+Each plan covers one folder and requires a fresh safety audit and a typed
 confirmation.
 
 For a hands-off first pass, open **Advanced options**, enable automatic copying and choose
@@ -37,7 +38,7 @@ Standard packages run on CPU. For optional NVIDIA acceleration, see the [CUDA gu
 | `Ctrl+O` | Choose the current step's folder |
 | `Ctrl+Enter` | Find people or analyze photos |
 | `Ctrl+A` | Select all visible rows |
-| `Alt+I`, `Alt+R`, `Alt+D` | Mark Important, Review, or Delete |
+| `Alt+I`, `Alt+R`, `Alt+D` | Keep, Review later, or Mark for deletion |
 | `Esc` | Close the active dialog |
 
 There is intentionally no keyboard shortcut that performs a file operation.
