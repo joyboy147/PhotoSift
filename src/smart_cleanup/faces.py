@@ -17,6 +17,7 @@ DEFAULT_FACE_CONFIDENCE = 0.875
 LOW_LIGHT_DETECTION_THRESHOLD = 0.85
 LOW_LIGHT_TARGET_MEDIAN = 0.45
 LOW_LIGHT_MIN_GAMMA = 0.35
+ROTATION_RETRY_ANGLES = (-30, 30, -90, 90, 180)
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +162,11 @@ class OpenCvFaceEngine:
                 ).hexdigest()
                 for key in compatible_keys
             ]
-        self._compatible_model_keys = tuple(dict.fromkeys(compatible_keys))
+        # Retry previously cached misses while keeping old protected embeddings usable.
+        self._model_key = "opencv-yunet-sface:" + hashlib.sha256(
+            f"{self._model_key};rotate={ROTATION_RETRY_ANGLES}".encode()
+        ).hexdigest()
+        self._compatible_model_keys = tuple(dict.fromkeys([self._model_key, *compatible_keys]))
         self._min_face_size = min_face_size
         detector_args = [
             str(self.detector_model),
@@ -242,6 +247,8 @@ class OpenCvFaceEngine:
         filtered_faces = self._add_low_light_detections(
             inference_image, filtered_faces
         )
+        if not filtered_faces:
+            filtered_faces = self._detect_rotated(inference_image)
         observations: list[FaceObservation] = []
         inverse_scale = 1.0 / scale
         for detected in filtered_faces:
@@ -258,6 +265,43 @@ class OpenCvFaceEngine:
                 )
             )
         return tuple(observations)
+
+    def _detect_rotated(self, image: object) -> list[object]:
+        cv2, np = self._cv2, self._np
+        height, width = image.shape[:2]
+        for angle in ROTATION_RETRY_ANGLES:
+            matrix = cv2.getRotationMatrix2D((width / 2, height / 2), angle, 1)
+            cosine, sine = abs(matrix[0, 0]), abs(matrix[0, 1])
+            rotated_width = round(width * cosine + height * sine)
+            rotated_height = round(height * cosine + width * sine)
+            matrix[:, 2] += ((rotated_width - width) / 2, (rotated_height - height) / 2)
+            # Keep each retry within the same detector input budget.
+            scale = min(1.0, self._max_edge / max(rotated_width, rotated_height))
+            matrix *= scale
+            size = (max(1, round(rotated_width * scale)), max(1, round(rotated_height * scale)))
+            rotated = cv2.warpAffine(image, matrix, size)
+            self._detector.setInputSize(size)
+            _, faces = self._detector.detect(rotated)
+            if faces is None:
+                continue
+            inverse = cv2.invertAffineTransform(matrix)
+            recovered = []
+            for face in self._filter_detections(faces):
+                x, y, w, h = face[:4]
+                corners = np.array([[x, y], [x + w, y], [x, y + h], [x + w, y + h]])
+                points = np.vstack((corners, face[4:14].reshape(5, 2)))
+                mapped = points @ inverse[:, :2].T + inverse[:, 2]
+                if not ((mapped[4:] >= 0) & (mapped[4:] < (width, height))).all():
+                    continue
+                low = np.maximum(mapped[:4].min(axis=0), 0)
+                high = np.minimum(mapped[:4].max(axis=0), (width, height))
+                result = face.copy()
+                result[:4] = (*low, *(high - low))
+                result[4:14] = mapped[4:].reshape(-1)
+                recovered.append(result)
+            if recovered:
+                return recovered
+        return []
 
     def _add_low_light_detections(
         self, image: object, accepted: list[object]
