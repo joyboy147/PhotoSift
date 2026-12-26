@@ -12,26 +12,24 @@ Choose **Continue to scan**, add one or more folders, and select **Analyze
 photos**. Results appear in a list as the scan runs. Use **Show photos** to
 switch to thumbnails. **Select all filtered** includes results across thumbnail pages.
 
-Use **Add folder** and **Remove** to choose which folders to scan. Global
-classification rules are under **Settings → Show advanced settings**.
+Use **Add folder** and **Remove** to choose which folders to scan. Under **Scan
+options**, **Flag shared graphics** suggests removal for images that look like
+memes or quote cards. **Extra exact copies** suggests removal for redundant
+identical files. Both options apply across all folders.
 
-Select a folder and open **Scan options** to enable **Text cleanup** for
-that folder and its subfolders. It starts off for each new folder. When on,
-clear text-heavy images can be suggested for removal. Strong text layouts can
-qualify when every detected face is very small. In difficult lighting, stronger
-text evidence and no detected faces are required. The Review details
-explain when a detected face or weaker text evidence kept an image in Review.
-The folder list shows whether **Text cleanup** is on. Select a folder and use
-**Scan options** to change it before the next scan.
-Enable this only for folders where you are comfortable reviewing text-heavy
-images in the Deletion category. Protected-person matches stay protected.
+**Text cleanup** applies to every folder in the scan, including subfolders.
+It starts off. Turn it on to suggest removal for clear text-heavy images,
+which can include documents. Strong text layouts can qualify when every
+detected face is very small. In difficult lighting, stronger text evidence
+and no detected faces are required. Protected-person matches stay protected.
+Choose **Analyze photos** to apply a change.
 
-**Review likely forwards** shows images in Review that look like forwarded
+**Review possible memes and quotes** shows images in Review that look like forwarded
 graphics. Check the group before applying a batch decision.
 
-Under **Settings → Show advanced settings → Classification rules**, **Clean forwarded clutter**
+Under **Settings → Show advanced settings → Classification rules**, **Include graphics with small faces**
 lets strong text-heavy graphics qualify for Deletion even when they contain a
-small face. Leave **Classify text-heavy graphics as Deletion** on to use it.
+small face. Leave **Flag shared graphics** on to use it.
 Confident protected-person matches are kept out of Deletion in this mode.
 
 ## Organize safely
@@ -46,7 +44,7 @@ Choose a source folder in **Organize** before reviewing a Recycle Bin plan.
 Each plan covers one folder and requires a fresh safety audit and a typed
 confirmation.
 
-Choose **Continue to organize**, then **Review copy options**. Copying starts after confirmation.
+Choose **Continue to organize**, then **Preview sorting plan**. The plan shows which files are sorted by your decisions and which use PhotoSift recommendations. Copying keeps the originals in place.
 
 ## Processing mode
 
@@ -63,7 +61,7 @@ custom path via `--database`.
 | `Ctrl+O` | Choose the current step's folder |
 | `Ctrl+Enter` | Find people or analyze photos |
 | `Ctrl+A` | Select all filtered results or all detected face groups |
-| `Alt+I`, `Alt+R`, `Alt+D` | Keep, Review later, or Mark for removal |
+| `Alt+I`, `Alt+R`, `Alt+D` | Keep, Send to Review, or Mark for removal |
 | `Esc` | Close the active dialog |
 
 There is intentionally no keyboard shortcut that performs a file operation.

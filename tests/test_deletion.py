@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -100,6 +101,37 @@ class DeletionPlanTests(unittest.TestCase):
 
             self.assertFalse(plan.can_execute)
             self.assertGreaterEqual(plan.blocker_count, 2)
+
+    def test_duplicate_plan_flags_designated_copy_selected_with_an_alternative(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second, third = (root / name for name in ("a.png", "b.png", "c.png"))
+            Image.new("RGB", (20, 20), "red").save(first)
+            second.write_bytes(first.read_bytes())
+            third.write_bytes(first.read_bytes())
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root, database,
+                {"a.png": "important", "b.png": "suggested_for_deletion", "c.png": "important"},
+            )
+            with connect_database(database) as connection:
+                connection.execute(
+                    "UPDATE cleanup_recommendations SET reasons_json = ? WHERE absolute_path = ?",
+                    (json.dumps(["Exact duplicate", f"Retained copy: {first}"]), str(second)),
+                )
+            images = {image.path: image for image in scan_folder(root).images}
+            store = DecisionStore(database)
+            store.set(images[first], "delete")
+            store.set(images[second], "delete")
+
+            plan = build_deletion_plan(root, database)
+
+            duplicate = next(item for item in plan.items if item.image.path == second)
+            self.assertTrue(plan.can_execute)
+            self.assertTrue(any(
+                issue.severity == "warning" and str(third) in issue.message
+                for issue in duplicate.issues
+            ))
 
     def test_trash_execution_revalidates_hash_and_is_audited(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

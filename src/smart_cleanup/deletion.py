@@ -167,9 +167,7 @@ def build_deletion_plan(
                 )
             )
         elif (
-            category == "suggested_for_deletion"
-            and "Exact duplicate" in reasons
-            and len(identical) < 2
+            "Exact duplicate" in reasons and len(identical) < 2
         ):
             issues.append(
                 PlanIssue(
@@ -177,6 +175,30 @@ def build_deletion_plan(
                     "The retained exact copy is no longer present in the cleanup folder",
                 )
             )
+
+        elif "Exact duplicate" in reasons:
+            retained = next(
+                (
+                    Path(reason.removeprefix("Retained copy: "))
+                    for reason in reasons
+                    if reason.startswith("Retained copy: ")
+                ),
+                None,
+            )
+            if retained is not None:
+                kept_paths = {
+                    copy.path for copy in identical
+                    if (copy.path, copy.content_hash) not in selected_keys
+                }
+                if retained not in kept_paths:
+                    issues.append(
+                        PlanIssue(
+                            "warning",
+                            f"The designated retained copy ({retained.name}) is missing, "
+                            f"changed, or marked for removal. Another identical copy will remain: "
+                            f"{min(kept_paths)}",
+                        )
+                    )
 
         if (image.path, image.content_hash) not in selected_keys:
             issues.append(PlanIssue("blocker", "Selection changed while building the plan"))

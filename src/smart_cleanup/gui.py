@@ -9,7 +9,6 @@ import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 from typing import Any
@@ -53,7 +52,7 @@ from smart_cleanup.deletion import (
     move_plan_to_trash,
     record_dry_run,
 )
-from smart_cleanup.segregation import SegregationResult, segregate_recommendations
+from smart_cleanup.segregation import BUCKET_NAMES, SegregationResult, bucket_for, segregate_recommendations
 from smart_cleanup.theme import (
     audit_colours,
     DARK,
@@ -204,7 +203,6 @@ class PhotoSiftApp:
         self.cleanup_var = tk.StringVar()
         self._cleanup_folders: list[Path] = []
         self._completed_cleanup_folders: set[Path] = set()
-        self._text_cleanup_folders: set[Path] = set()
         self.reference_name_var = tk.StringVar(value="No folder selected")
         self.cleanup_name_var = tk.StringVar(value="No folder selected")
         self.person_label_var = tk.StringVar()
@@ -213,6 +211,7 @@ class PhotoSiftApp:
         self._cleanup_base_status = "Choose a folder to get started."
         self.category_filter_var = tk.StringVar(value="All")
         self.visual_filter_var = tk.StringVar(value="All")
+        self.text_cleanup_var = tk.BooleanVar(value=False)
         self.keep_photo_like_var = tk.BooleanVar(value=False)
         self.unmarked_only_var = tk.BooleanVar(value=False)
         self.deletion_for_forwards_var = tk.BooleanVar(value=True)
@@ -424,6 +423,34 @@ class PhotoSiftApp:
             lambda event: label.configure(wraplength=max(180, event.width - margin)),
             add="+",
         )
+
+    @staticmethod
+    def _wrap_controls(row: ttk.Frame) -> None:
+        controls = row.winfo_children()
+        current_columns = 0
+
+        def arrange(_event: tk.Event | None = None) -> None:
+            nonlocal current_columns
+            widths = [control.winfo_reqwidth() + 8 for control in controls]
+            available = row.winfo_width()
+            if available <= 1:
+                available = sum(widths)
+            columns = len(controls)
+            while columns > 1:
+                required = sum(max(widths[index::columns]) for index in range(columns))
+                if required <= available:
+                    break
+                columns -= 1
+            if columns == current_columns:
+                return
+            current_columns = columns
+            for index, control in enumerate(controls):
+                line, column = divmod(index, columns)
+                control.grid(row=line, column=column, sticky="w", padx=(0, 8), pady=(0, 4))
+
+        arrange()
+        row.bind("<Configure>", arrange)
+        row.bind("<Map>", arrange)
 
     @staticmethod
     def _init_sash(paned: ttk.Panedwindow, ratio: float) -> None:
@@ -691,50 +718,81 @@ class PhotoSiftApp:
         self.cluster_tree.focus_set()
 
     def _build_cleanup_tab(self, tab: ttk.Frame) -> None:
-        ttk.Label(
-            tab, text="Scan photos", font=("TkDefaultFont", 14, "bold")
-        ).pack(anchor="w")
-        ttk.Label(
+        intro = ttk.Label(
             tab,
             text="Add a folder to see what PhotoSift recommends keeping or removing.",
             style="Status.TLabel",
-        ).pack(fill="x", anchor="w", pady=(2, 10))
+        )
+        intro.pack(fill="x", anchor="w", pady=(2, 10))
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
-        ttk.Label(controls, text="Folders to scan").grid(row=0, column=0, sticky="w")
-        self.cleanup_button = ttk.Button(
-            controls, text="Analyze photos", command=self._start_cleanup
-        )
-        self.cleanup_button.grid(row=0, column=3, padx=(8, 0))
+
+        def fit_scan_header(event: tk.Event) -> None:
+            if event.height < 540:
+                intro.pack_forget()
+                summary_row.pack_forget()
+            else:
+                if not intro.winfo_manager():
+                    intro.pack(before=controls, fill="x", anchor="w", pady=(2, 10))
+                if not summary_row.winfo_manager():
+                    summary_row.pack(before=categories, fill="x", pady=(8, 6))
+
+        tab.bind("<Configure>", fit_scan_header, add="+")
+        toolbar = ttk.Frame(controls)
+        toolbar.grid(row=0, column=0, sticky="ew")
+        ttk.Label(toolbar, text="Folders to scan").pack(side="left")
         self.add_cleanup_button = ttk.Button(
-            controls, text="Add folder...", command=self._choose_cleanup,
+            toolbar, text="Add folder...", command=self._choose_cleanup,
         )
-        self.add_cleanup_button.grid(row=0, column=1, sticky="w", padx=8)
+        self.add_cleanup_button.pack(side="left", padx=(8, 0))
+        self.remove_cleanup_button = ttk.Button(
+            toolbar, text="Remove", command=self._remove_cleanup_folders,
+        )
+        self.cleanup_button = ttk.Button(
+            toolbar, text="Analyze photos", command=self._start_cleanup,
+        )
         self.cleanup_queue_list = tk.Listbox(
             controls,
-            height=3,
+            height=1,
             exportselection=False,
             selectmode="extended",
         )
-        self.cleanup_queue_list.grid(
-            row=1, column=0, columnspan=3, sticky="ew", pady=(7, 0)
+        self.cleanup_queue_list.grid(row=1, column=0, sticky="ew", pady=(7, 0))
+        self._scan_options = ttk.Frame(controls)
+        self._scan_options.grid(row=2, column=0, sticky="ew", pady=(8, 0))
+        options_row = ttk.Frame(self._scan_options)
+        options_row.pack(fill="x")
+        ttk.Label(options_row, text="Scan options", font=("TkDefaultFont", 10, "bold"))
+        self._scan_rule_buttons = []
+        for label, setting in (
+            ("Text cleanup", self.text_cleanup_var),
+            ("Flag shared graphics", self.deletion_for_forwards_var),
+            ("Extra exact copies", self.deletion_for_duplicates_var),
+        ):
+            button = _text_toggle(
+                options_row, setting, f"{label}: Off", f"{label}: On",
+                self._scan_rules_changed,
+            )
+            self._scan_rule_buttons.append(button)
+        self._shared_graphics_tip = ToolTip(
+            self._scan_rule_buttons[1],
+            "On: suggest removal for images that look like shared graphics, such as memes and "
+            "quote cards. Off: stop this rule. Other scan options still apply.",
         )
-        self._queue_actions = ttk.Frame(controls)
-        queue_actions = self._queue_actions
-        queue_actions.grid(row=1, column=3, sticky="n", padx=(8, 0), pady=(7, 0))
-        ttk.Button(
-            queue_actions, text="Remove", command=self._remove_cleanup_folders
-        ).pack(fill="x")
-        ttk.Button(
-            queue_actions, text="Scan options...", command=self._edit_folder_scan_options,
-        ).pack(fill="x", pady=(5, 0))
+        self._wrap_controls(options_row)
+        self._scan_options_note = ttk.Label(
+            self._scan_options,
+            text="Changed for all folders. Choose Analyze photos to apply.",
+            style="Status.TLabel", justify="left",
+        )
+        self._wrap_to(self._scan_options_note, self._scan_options)
         self.cleanup_queue_list.bind(
             "<<ListboxSelect>>", self._select_cleanup_queue_item
         )
-        controls.columnconfigure(1, weight=1)
+        controls.columnconfigure(0, weight=1)
 
+        self._scan_controls = controls
         self._scan_progress_slot = ttk.Frame(tab)
-        self._scan_progress_slot.pack(fill="x")
         self._scan_results = ttk.Frame(tab)
         summary_row = ttk.Frame(self._scan_results)
         summary_row.pack(fill="x", pady=(8, 6))
@@ -892,7 +950,6 @@ class PhotoSiftApp:
         self._schedule_gallery()
 
         self._cleanup_preview_slot = ttk.Frame(preview_frame)
-        self._cleanup_preview_slot.pack(fill="both", expand=True)
         self.cleanup_primary_preview = ttk.Label(
             self._cleanup_preview_slot,
             text="Select an image to preview it.",
@@ -905,38 +962,48 @@ class PhotoSiftApp:
         )
         self._bind_preview_resize(self._cleanup_preview_slot, self._show_cleanup_preview)
 
-        self.cleanup_detail_label = ttk.Label(
-            preview_frame, text="", wraplength=320, justify="left"
+        self._cleanup_detail_text = ""
+        detail_bar = ttk.Frame(preview_frame)
+        detail_bar.pack(side="bottom", fill="x", pady=(6, 0))
+        self._cleanup_preview_slot.pack(fill="both", expand=True)
+        self.cleanup_details_button = ttk.Button(
+            filter_row, text="Details...", command=self._show_cleanup_details, state="disabled",
         )
-        self.cleanup_detail_label.pack(fill="x", pady=(8, 0))
-        preview_frame.bind(
-            "<Configure>",
-            lambda event: self.cleanup_detail_label.configure(
-                wraplength=max(100, event.width - 24)
-            ),
+        self.cleanup_details_button.pack(side="right", padx=(0, 6))
+        self.cleanup_detail_label = ttk.Label(detail_bar, text="", justify="left")
+        self.cleanup_detail_label.pack(fill="x")
+        self._wrap_to(self.cleanup_detail_label, detail_bar, margin=8)
+        self.cleanup_reason_label = ttk.Label(
+            detail_bar, text="", justify="left", style="Status.TLabel",
         )
+        self.cleanup_reason_label.pack(fill="x")
 
-        next_actions = ttk.Frame(self._scan_results)
-        next_actions.pack(side="bottom", fill="x", pady=(8, 0))
+        def fit_image_reason(event: tk.Event) -> None:
+            compact = event.height < 190
+            if compact:
+                self.cleanup_detail_label.pack_forget()
+            elif not self.cleanup_detail_label.winfo_manager():
+                self.cleanup_detail_label.pack(before=self.cleanup_reason_label, fill="x")
+            self.cleanup_reason_label.configure(
+                wraplength=0 if compact else max(100, event.width - 24),
+            )
+
+        preview_frame.bind("<Configure>", fit_image_reason, add="+")
+
+
+        actions = ttk.LabelFrame(self._scan_results, text="Decide for selected photos", padding=6)
+        actions.pack(before=summary_row, side="bottom", fill="x", pady=(6, 0))
+        decision_row = ttk.Frame(actions)
+        decision_row.pack(fill="x")
         self.organize_results_button = ttk.Button(
-            next_actions, text="Continue to organize", command=lambda: self.notebook.select(2),
+            decision_row, text="Continue to organize", command=lambda: self.notebook.select(2),
             state="disabled",
         )
         self.organize_results_button.pack(side="right")
-        actions = ttk.LabelFrame(self._scan_results, text="Decide for selected photos", padding=8)
-        actions.pack(side="bottom", fill="x", pady=(8, 0))
-        decision_row = ttk.Frame(actions)
-        decision_row.pack(fill="x")
         self.keep_button = ttk.Button(
             decision_row, text="Keep", command=lambda: self._set_cleanup_decision("keep")
         )
-        self.keep_button.pack(side="left")
-        self.review_button = ttk.Button(
-            decision_row,
-            text="Review later",
-            command=lambda: self._set_cleanup_decision("review"),
-        )
-        self.review_button.pack(side="left", padx=8)
+        self.keep_button.pack(side="left", padx=(0, 8))
         self.delete_select_button = ttk.Button(
             decision_row,
             text="Mark for removal",
@@ -944,6 +1011,10 @@ class PhotoSiftApp:
         )
         self.delete_select_button.pack(side="left")
         selection_row = ttk.Frame(actions)
+        self.review_button = ttk.Button(
+            selection_row, text="Send to Review",
+            command=lambda: self._set_cleanup_decision("review"),
+        )
         self.clear_decision_button = ttk.Button(
             selection_row, text="Clear decision", command=self._clear_cleanup_decision,
         )
@@ -957,18 +1028,19 @@ class PhotoSiftApp:
 
         _text_toggle(
             decision_row, more_actions, "More options", "Fewer options", show_more_actions,
-        ).pack(side="right")
-        self.clear_decision_button.pack(side="left", padx=(0, 8))
+        ).pack(side="right", padx=(0, 8))
+        self.select_filtered_label = tk.StringVar(value="Select all filtered")
         ttk.Button(
-            selection_row, text="Select all filtered", command=self._select_visible_batch
-        ).pack(side="left")
+            selection_row, textvariable=self.select_filtered_label, command=self._select_visible_batch
+        )
         _text_toggle(
             selection_row, self.unmarked_only_var,
             "Show only undecided", "Include decided photos", self._render_cleanup,
-        ).pack(side="left", padx=(8, 0))
+        )
         ttk.Button(
-            selection_row, text="Review likely forwards", command=self._review_likely_forwards
-        ).pack(side="left", padx=(8, 0))
+            selection_row, text="Review possible memes and quotes", command=self._review_likely_forwards
+        )
+        self._wrap_controls(selection_row)
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
         self._update_folder_controls()
@@ -1004,7 +1076,7 @@ class PhotoSiftApp:
         ).pack(anchor="w", fill="x")
         self.segregate_button = ttk.Button(
             organize,
-            text="Review copy options...",
+            text="Preview sorting plan...",
             command=self._show_segregation_dialog,
         )
         self.segregate_button.pack(anchor="w", pady=(12, 0))
@@ -1014,7 +1086,7 @@ class PhotoSiftApp:
         ttk.Label(
             danger,
             text=(
-                "Only photos you marked Delete are considered. PhotoSift performs a fresh "
+                "Only photos you marked for removal are considered. PhotoSift performs a fresh "
                 "safety audit and shows a plan before anything goes to the Recycle Bin."
             ),
             wraplength=820,
@@ -1024,7 +1096,7 @@ class PhotoSiftApp:
         self.deletion_source = ttk.Combobox(danger, state="readonly", values=())
         self.deletion_source.pack(fill="x", pady=(4, 0))
         self.plan_button = ttk.Button(
-            danger, text="Review deletion plan...", command=self._start_deletion_plan
+            danger, text="Review Recycle Bin plan...", command=self._start_deletion_plan
         )
         self.plan_button.pack(anchor="w", pady=(12, 0))
 
@@ -1166,60 +1238,36 @@ class PhotoSiftApp:
             self._cleanup_folders.append(folder)
             self._refresh_cleanup_queue(selected=folder)
 
-    def _edit_folder_scan_options(self) -> None:
-        selected = self.cleanup_queue_list.curselection()
-        if len(selected) != 1:
-            messagebox.showinfo("Choose one folder", "Select one folder to change its scan option.")
-            return
-        self._show_folder_scan_options(self._cleanup_folders[selected[0]])
-
-    def _show_folder_scan_options(self, folder: Path) -> None:
-        dialog = tk.Toplevel(self.root)
-        style_toplevel(dialog)
-        dialog.title("Folder scan options")
-        dialog.transient(self.root)
-        dialog.grab_set()
-        frame = ttk.Frame(dialog, padding=16)
-        frame.pack(fill="both", expand=True)
-        ttk.Label(frame, text=str(folder), wraplength=440).pack(anchor="w")
-        settings = ttk.Frame(frame)
-        settings.pack(fill="x", pady=(8, 0))
-        enabled = tk.BooleanVar(value=folder in self._text_cleanup_folders)
-
-        ttk.Label(
-            settings, text="Classify clear text-heavy images as Deletion"
-        ).pack(anchor="w")
-        _text_toggle(settings, enabled, "Text cleanup: Off", "Text cleanup: On").pack(anchor="w", pady=4)
-        ttk.Label(
-            settings,
-            text="Applies to this folder and its subfolders. Protected-person matches "
-            "stay protected. Save, then choose Analyze photos to apply changes. "
-            "Analysis does not delete files.",
-            wraplength=440, justify="left",
-        ).pack(anchor="w")
-        buttons = ttk.Frame(frame)
-        buttons.pack(fill="x", pady=(12, 0))
-
-        def save() -> None:
-            if enabled.get() != (folder in self._text_cleanup_folders):
-                self._completed_cleanup_folders.discard(folder)
-            if enabled.get():
-                self._text_cleanup_folders.add(folder)
-            else:
-                self._text_cleanup_folders.discard(folder)
-            self._refresh_cleanup_queue(selected=folder)
-            dialog.destroy()
-
-        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
-        ttk.Button(buttons, text="Save", command=save).pack(side="right", padx=(0, 8))
+    def _scan_rules_changed(self) -> None:
+        self._scan_options_note.pack(fill="x", pady=(4, 0))
 
     def _update_folder_controls(self) -> None:
-        widgets = (self.cleanup_queue_list, self._queue_actions, self.cleanup_button)
-        for widget in widgets:
-            if self._cleanup_folders:
+        widgets = (self.cleanup_queue_list, self._scan_options)
+        if self._cleanup_folders:
+            self.remove_cleanup_button.pack(side="left", padx=(6, 0))
+            self.cleanup_button.pack(side="right")
+            self.cleanup_queue_list.configure(height=min(3, len(self._cleanup_folders)))
+            for widget in widgets:
                 widget.grid()
-            else:
+        else:
+            self.remove_cleanup_button.pack_forget()
+            self.cleanup_button.pack_forget()
+            for widget in widgets:
                 widget.grid_remove()
+
+    def _scan_folder_label(self, folder: Path) -> str:
+        name = folder.name or folder.anchor
+        same_name = [
+            other for other in self._cleanup_folders
+            if other != folder and other.name.casefold() == folder.name.casefold()
+        ]
+        if not same_name:
+            return name
+        for depth in range(1, len(folder.parents)):
+            suffix = folder.parent.parts[-depth:]
+            if all(other.parent.parts[-depth:] != suffix for other in same_name):
+                return f"{name} ({Path(*suffix)})"
+        return f"{name} ({folder.parent})"
 
     def _refresh_cleanup_queue(self, *, selected: Path | None = None) -> None:
         self._update_folder_controls()
@@ -1229,10 +1277,7 @@ class PhotoSiftApp:
                 state = "Done"
             else:
                 state = "Ready"
-            text_cleanup = "On" if folder in self._text_cleanup_folders else "Off"
-            self.cleanup_queue_list.insert(
-                "end", f"{folder.name}  |  {state}  |  Text cleanup {text_cleanup}  |  {folder}"
-            )
+            self.cleanup_queue_list.insert("end", f"{self._scan_folder_label(folder)}  |  {state}")
         if selected is None and self._cleanup_folders:
             selected = self._cleanup_folders[0]
         if selected is not None and selected in self._cleanup_folders:
@@ -1272,7 +1317,6 @@ class PhotoSiftApp:
             if index not in selected
         ]
         self._completed_cleanup_folders.difference_update(removed)
-        self._text_cleanup_folders.difference_update(removed)
         self._refresh_cleanup_queue()
 
 
@@ -1588,25 +1632,26 @@ class PhotoSiftApp:
     def _build_classification_rules(self, parent: ttk.Frame) -> None:
         frame = ttk.LabelFrame(parent, text="Classification rules", padding=10)
         frame.pack(fill="x", pady=(12, 0))
-        ttk.Label(frame, text="Rules apply on the next scan. Deletion is a classification.").pack(anchor="w")
+        ttk.Label(frame, text="These rules change suggestions on the next scan.").pack(anchor="w")
         ttk.Label(
-            frame, text="Clean forwarded clutter also considers text-heavy graphics with small faces. "
-            "Protected matches stay protected.",
+            frame, text="Include graphics with small faces makes Flag shared graphics more "
+            "aggressive. For example, it can suggest a quote card with a tiny portrait for removal. "
+            "It requires Flag shared graphics to be on. Protected people still take priority.",
             wraplength=440, justify="left",
         ).pack(anchor="w", pady=(4, 0))
         for label, variable in (
             ("Mark low-text photos Important", self.keep_photo_like_var),
-            ("Classify text-heavy graphics as Deletion", self.deletion_for_forwards_var),
-            ("Clean forwarded clutter", self.clean_forwarded_clutter_var),
-            ("Classify extra exact copies as Deletion", self.deletion_for_duplicates_var),
+            ("Include graphics with small faces", self.clean_forwarded_clutter_var),
         ):
             row = ttk.Frame(frame)
             row.pack(fill="x", pady=(8, 0))
-            ttk.Label(row, text=label).pack(side="left", padx=(0, 12))
+            rule_label = ttk.Label(row, text=label, justify="left")
             choice = ttk.Combobox(row, values=("On", "Off"), state="readonly", width=5)
             choice.set("On" if variable.get() else "Off")
             choice.bind("<<ComboboxSelected>>", lambda _, c=choice, v=variable: v.set(c.get() == "On"))
             choice.pack(side="right")
+            rule_label.pack(side="left", fill="x", expand=True, padx=(0, 12))
+            self._wrap_to(rule_label, row, margin=90)
 
     def _start_cleanup(self) -> None:
         policy = CleanupPolicy(
@@ -1614,6 +1659,7 @@ class PhotoSiftApp:
             deletion_for_forwards=self.deletion_for_forwards_var.get(),
             deletion_for_duplicates=self.deletion_for_duplicates_var.get(),
             clean_forwarded_clutter=self.clean_forwarded_clutter_var.get(),
+            text_cleanup=self.text_cleanup_var.get(),
         )
         folders = tuple(self._cleanup_folders)
         if not folders:
@@ -1624,7 +1670,6 @@ class PhotoSiftApp:
             return
         if self._busy:
             return
-        text_cleanup_folders = frozenset(self._text_cleanup_folders)
         database = self.database_var.get().strip()
         try:
             threshold, min_size = self._face_settings()
@@ -1680,6 +1725,7 @@ class PhotoSiftApp:
         self._render_cleanup()
         self._completed_cleanup_folders.difference_update(folders)
         self._refresh_cleanup_queue(selected=folders[0])
+        self._scan_options_note.pack_forget()
         self._cleanup_base_status = f"Analyzing {len(folders)} queued folder(s)..."
         self.cleanup_status_var.set(self._cleanup_base_status)
 
@@ -1719,7 +1765,7 @@ class PhotoSiftApp:
                         cancel_event=cancel_event,
                         pause_controller=pause_controller,
                         result_callback=self._partial_recommendation_queue.put,
-                        policy=replace(policy, text_cleanup=folder in text_cleanup_folders),
+                        policy=policy,
                     )
                 )
             return tuple(summaries)
@@ -1892,6 +1938,7 @@ class PhotoSiftApp:
             self._scan_results.pack_forget()
         if added is not None:
             self._insert_cleanup_rows((str(item.image.path), item) for item in added)
+            self._update_filtered_count()
             self._schedule_gallery()
             return
         selected_ids = tuple(self.cleanup_tree.selection())
@@ -1910,7 +1957,12 @@ class PhotoSiftApp:
             self.cleanup_tree.focus(focused_id)
         self.cleanup_tree.yview_moveto(scroll_position)
         self.cleanup_tree.xview_moveto(horizontal_position)
+        self._update_filtered_count()
         self._schedule_gallery()
+
+    def _update_filtered_count(self) -> None:
+        count = len(self.cleanup_tree.get_children())
+        self.select_filtered_label.set(f"Select all filtered ({count:,})")
 
     def _insert_cleanup_rows(self, rows) -> None:
         selected_filter = {
@@ -1955,10 +2007,32 @@ class PhotoSiftApp:
             if item_id in self._recommendations
         ]
 
+    def _confirm_batch_decision(self, count: int, action: str) -> bool:
+        if count < 2:
+            return True
+        category = {
+            "All": "All photos", "Important": "Important",
+            "Review": "Needs a decision", "Deletion": "Suggested removal",
+        }[self.category_filter_var.get()]
+        filters = [category]
+        if self.visual_filter_var.get() != "All":
+            filters.append(self.visual_filter_var.get())
+        if self.unmarked_only_var.get():
+            filters.append("Only undecided")
+        return messagebox.askyesno(
+            "Confirm batch decision",
+            f"{action} for {count:,} selected photos?\n"
+            f"Current filters: {', '.join(filters)}.\n\nYour files will stay in place.",
+            parent=self.root, default="no",
+        )
+
     def _set_cleanup_decision(self, decision: UserDecision) -> None:
         selected = self._selected_recommendations()
         if not selected:
             messagebox.showwarning("Select images", "Select one or more images first.")
+            return
+        actions = {"keep": "Set Keep", "review": "Set Send to Review", "delete": "Set Mark for removal"}
+        if not self._confirm_batch_decision(len(selected), actions[decision]):
             return
         if decision == "delete":
             important = [
@@ -1986,6 +2060,8 @@ class PhotoSiftApp:
         selected = self._selected_recommendations()
         if not selected:
             messagebox.showwarning("Select images", "Select one or more images first.")
+            return
+        if not self._confirm_batch_decision(len(selected), "Clear decisions"):
             return
         store = DecisionStore(self.database_var.get().strip())
         try:
@@ -2024,8 +2100,10 @@ class PhotoSiftApp:
         dialog.grab_set()
         frame = ttk.Frame(dialog, padding=16)
         frame.pack(fill="both", expand=True)
+        recommendations = tuple(self._recommendations.values())
+        decisions = dict(self._decisions)
         organize_roots = sorted(
-            {item.image.root.resolve() for item in self._recommendations.values()},
+            {item.image.root.resolve() for item in recommendations},
             key=str,
         )
         multiple_sources = len(organize_roots) > 1
@@ -2048,6 +2126,18 @@ class PhotoSiftApp:
             wraplength=520,
             justify="left",
         ).pack(fill="x", pady=(10, 14))
+        counts = {bucket: [0, 0] for bucket in BUCKET_NAMES}
+        for item in recommendations:
+            decision = decisions.get(item.image.path)
+            counts[bucket_for(item, decision)][0 if decision is not None else 1] += 1
+        breakdown = ttk.Frame(frame)
+        breakdown.pack(anchor="w", pady=(0, 12))
+        for column, label in enumerate(("Folder", "Your decisions", "PhotoSift recommendations")):
+            ttk.Label(breakdown, text=label).grid(row=0, column=column, sticky="w", padx=(0, 14))
+        for row, (bucket, (explicit, suggested)) in enumerate(counts.items(), 1):
+            for column, label in enumerate((bucket, f"{explicit:,}", f"{suggested:,}")):
+                ttk.Label(breakdown, text=label).grid(row=row, column=column, sticky="w")
+
         ttk.Label(
             frame,
             text="Where should the folders go?",
@@ -2087,9 +2177,10 @@ class PhotoSiftApp:
             destination_row, text="Choose folder...", command=choose_destination
         ).pack(side="left", padx=(8, 0))
 
-        if not multiple_sources:
-            ttk.Label(frame, text="Default destination: inside each source folder").pack(anchor="w")
-        ttk.Label(frame, text="Default action: Copy files and keep originals").pack(anchor="w")
+        destination_summary = ttk.Label(frame, wraplength=520, justify="left")
+        destination_summary.pack(anchor="w", fill="x", pady=(4, 8))
+        impact_summary = ttk.Label(frame, wraplength=520, justify="left")
+        impact_summary.pack(anchor="w", fill="x")
         advanced = ttk.Frame(frame)
         show_advanced = tk.BooleanVar(value=False)
 
@@ -2154,8 +2245,6 @@ class PhotoSiftApp:
                     parent=dialog,
                 )
                 return
-            recommendations = tuple(self._recommendations.values())
-            decisions = dict(self._decisions)
             visual_subfolders = visual_subfolders_var.get()
             if mode == "move":
                 unreviewed = sum(item.image.path not in decisions for item in recommendations)
@@ -2232,9 +2321,27 @@ class PhotoSiftApp:
 
         submit = ttk.Button(buttons, text="Copy files", command=begin)
         submit.pack(side="right", padx=8)
-        mode_var.trace_add(
-            "write", lambda *_: submit.configure(text="Move files" if mode_var.get() == "move" else "Copy files")
-        )
+        def update_plan(*_args: object) -> None:
+            external = layout_var.get() == "external"
+            moving = mode_var.get() == "move"
+            destination = destination_var.get().strip()
+            if external:
+                location = destination or "Choose a separate destination folder."
+            else:
+                location = f"Beside the originals under {organize_roots[0]}"
+            destination_summary.configure(text=f"Destination: {location}")
+            impact_summary.configure(text=(
+                "Original files will leave their current locations. Nothing goes to the Recycle Bin."
+                if moving else "Originals stay in place, including files copied into the delete folder."
+            ))
+            submit.configure(
+                text="Review move..." if moving else f"Copy {len(recommendations):,} photos",
+                state="disabled" if external and not destination else "normal",
+            )
+
+        for variable in (mode_var, layout_var, destination_var):
+            variable.trace_add("write", update_plan)
+        update_plan()
 
     def _segregation_finished(self, result: SegregationResult) -> None:
         action = "Copied" if result.mode == "copy" else "Moved"
@@ -2362,6 +2469,10 @@ class PhotoSiftApp:
                 tree.item(iid, tags=(DUPLICATE_LINK_TAG,))
                 self._duplicate_highlighted.append(iid)
 
+    def _show_cleanup_details(self) -> None:
+        if self._cleanup_detail_text:
+            messagebox.showinfo("Photo details", self._cleanup_detail_text, parent=self.root)
+
     def _show_cleanup_preview(self, _event: object | None = None) -> None:
         selected = self._selected_recommendations()
         if not selected:
@@ -2369,7 +2480,10 @@ class PhotoSiftApp:
             self.cleanup_primary_preview.place_configure(relheight=1)
             self.cleanup_primary_preview.configure(image="", text="Select an image to preview it.")
             self.cleanup_duplicate_preview.place_forget()
+            self._cleanup_detail_text = ""
+            self.cleanup_details_button.configure(state="disabled")
             self.cleanup_detail_label.configure(text="")
+            self.cleanup_reason_label.configure(text="")
             return
         item = selected[0]
         has_duplicate = item.duplicate_of is not None
@@ -2406,16 +2520,22 @@ class PhotoSiftApp:
         else:
             self.cleanup_duplicate_preview.place_forget()
         decision = self._decisions.get(item.image.path, "none")
-        self.cleanup_detail_label.configure(
-            text=(
-                f"Recommendation: {recommendation_values(item)[0]}\n"
-                f"Visual type: {item.visual_type.replace('_', ' ').title()}\n"
-                f"Your decision: {decision.title()}\n"
-                f"Size: {format_bytes(item.image.size_bytes)}\n"
-                f"Detected faces: {item.face_count} (shown with green boxes)\n"
-                f"Reasons: {'; '.join(item.reasons)}"
-            )
+        self._cleanup_detail_text = (
+            f"Recommendation: {recommendation_values(item)[0]}\n"
+            f"Visual type: {item.visual_type.replace('_', ' ').title()}\n"
+            f"Your decision: {decision.title()}\n"
+            f"Sorted folder: {bucket_for(item, self._decisions.get(item.image.path))}\n"
+            f"Size: {format_bytes(item.image.size_bytes)}\n"
+            f"Detected faces: {item.face_count}\n"
+            f"Reasons: {'; '.join(item.reasons)}"
         )
+        self.cleanup_detail_label.configure(
+            text=f"{recommendation_values(item)[0]}  |  Sorted folder: "
+            f"{bucket_for(item, self._decisions.get(item.image.path))}"
+        )
+        reason = item.reasons[0] if item.reasons else ""
+        self.cleanup_reason_label.configure(text=reason)
+        self.cleanup_details_button.configure(state="normal")
 
     def _start_deletion_plan(self) -> None:
         folder = self.deletion_source.get()
@@ -2587,6 +2707,7 @@ class PhotoSiftApp:
         for button in (
             self.enroll_button,
             self.cleanup_button,
+            *self._scan_rule_buttons,
             self.protect_button,
             self.merge_button,
             self.ignore_button,
@@ -2640,6 +2761,7 @@ class PhotoSiftApp:
         self, title: str, description: str, *, inline: bool = False,
     ) -> None:
         if inline:
+            self._scan_progress_slot.pack(after=self._scan_controls, fill="x")
             frame = ttk.Frame(self._scan_progress_slot, padding=(0, 5))
             frame.pack(fill="x")
             dialog = frame
@@ -2741,6 +2863,7 @@ class PhotoSiftApp:
             self._progress_bar.stop()
         if self._progress_dialog is not None:
             self._progress_dialog.destroy()
+        self._scan_progress_slot.pack_forget()
         self._progress_dialog = None
         self._progress_bar = None
         self._progress_cancel_button = None
