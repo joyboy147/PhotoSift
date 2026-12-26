@@ -100,6 +100,9 @@ class CleanupTests(unittest.TestCase):
                         "dark-card.png": "suggested_for_deletion" if enabled else "review",
                     },
                 )
+                if enabled:
+                    by_name = {item.image.path.name: item for item in result.recommendations}
+                    self.assertIn("a face was detected", by_name["face-document.png"].reasons[0])
 
     def test_forwarded_clutter_mode_preserves_protected_and_large_faces(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

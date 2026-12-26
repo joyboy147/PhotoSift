@@ -350,7 +350,15 @@ def analyse_cleanup_folder(
             )
             if content_signals.likely_text_graphic and not folder_rule_applies:
                 reasons = ("Forwarded-looking graphic with document-like text; check before marking", *reasons[1:])
-            if lighting_reasons and not folder_rule_applies:
+            if policy.text_cleanup and not folder_rule_applies:
+                if observations:
+                    explanation = "Folder text cleanup: a face was detected, so check this image"
+                elif lighting_reasons:
+                    explanation = "Folder text cleanup: text evidence is too weak for difficult lighting"
+                else:
+                    explanation = "Folder text cleanup: text evidence did not meet the cutoff"
+                reasons = (explanation, *reasons)
+            if not folder_rule_applies:
                 reasons += lighting_reasons
         elif lighting_reasons:
             # Keep the ordinary forwarded-graphic rule behind the lighting check.

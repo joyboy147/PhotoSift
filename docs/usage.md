@@ -14,6 +14,8 @@ classification rules are under **Settings → Show advanced settings**.
 When adding a folder, open **Scan options** to enable **Text cleanup** for
 that folder and its subfolders. It starts off for each new folder. When on,
 clear text-heavy images with no detected face can be classified as Deletion.
+In difficult lighting, this requires stronger text evidence. The Review details
+explain when a detected face or weaker text evidence kept an image in Review.
 The folder list shows **Text cleanup: On**. Select a folder and use
 **Scan options** to change it before the next scan.
 Enable this only for folders where you are comfortable reviewing text-heavy
