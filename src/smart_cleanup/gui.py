@@ -750,10 +750,16 @@ class PhotoSiftApp:
         )
         auto_row = ttk.Frame(controls)
         auto_row.grid(row=3, column=1, columnspan=3, sticky="ew", padx=8, pady=(7, 0))
-        ttk.Checkbutton(
-            auto_row,
-            text="Automatically copy classifications after the queue finishes",
-            variable=self.auto_organize_var,
+        auto_label = tk.StringVar()
+
+        def update_auto_label(*_: str) -> None:
+            auto_label.set("Auto-copy: On" if self.auto_organize_var.get() else "Auto-copy: Off")
+
+        self.auto_organize_var.trace_add("write", update_auto_label)
+        update_auto_label()
+        ttk.Button(
+            auto_row, textvariable=auto_label,
+            command=lambda: self.auto_organize_var.set(not self.auto_organize_var.get()),
         ).pack(side="left")
         ttk.Entry(
             auto_row, textvariable=self.auto_destination_var, state="readonly"
@@ -765,35 +771,35 @@ class PhotoSiftApp:
         ).pack(side="right")
         controls.columnconfigure(1, weight=1)
 
-        policy_row = ttk.Frame(tab)
-        for label, variable in (
-            ("Classify photo-like images as Important", self.keep_photo_like_var),
-            ("Classify forwarded graphics as Deletion", self.deletion_for_forwards_var),
-            ("Classify extra exact copies as Deletion", self.deletion_for_duplicates_var),
-        ):
-            ttk.Checkbutton(policy_row, text=label, variable=variable).pack(
-                anchor="w"
-            )
+        rules_button = ttk.Button(
+            controls, text="Classification rules...", command=self._show_classification_rules
+        )
+        rules_button.grid(row=3, column=0, sticky="w", pady=(7, 0))
         summary_row = ttk.Frame(tab)
         summary_row.pack(fill="x", pady=(8, 6))
         advanced_visible = tk.BooleanVar(value=False)
 
         def toggle_advanced() -> None:
             if advanced_visible.get():
-                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row):
+                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row, rules_button):
                     widget.grid()
                 queue_advanced.pack(fill="x")
-                policy_row.pack(before=summary_row, fill="x", pady=(6, 0))
             else:
-                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row):
+                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row, rules_button):
                     widget.grid_remove()
                 queue_advanced.pack_forget()
-                policy_row.pack_forget()
 
-        ttk.Checkbutton(
-            controls, text="Advanced options", variable=advanced_visible,
-            command=toggle_advanced,
-        ).grid(row=0, column=2, sticky="e")
+        def switch_advanced() -> None:
+            advanced_visible.set(not advanced_visible.get())
+            advanced_button.configure(
+                text="Hide advanced options" if advanced_visible.get() else "Advanced options..."
+            )
+            toggle_advanced()
+
+        advanced_button = ttk.Button(
+            controls, text="Advanced options...", command=switch_advanced
+        )
+        advanced_button.grid(row=0, column=2, sticky="e")
         toggle_advanced()
         ttk.Label(summary_row, textvariable=self.cleanup_status_var).pack(side="left")
         self.show_progress_button = ttk.Button(
@@ -1500,6 +1506,29 @@ class PhotoSiftApp:
             self._preview_photo = None
             self.cluster_preview.configure(image="", text=f"Preview unavailable:\n{error}")
 
+    def _show_classification_rules(self) -> None:
+        dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
+        dialog.title("Classification rules")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text="Rules apply on the next scan. Deletion is a classification.").pack(anchor="w")
+        for label, variable in (
+            ("Mark low-text photos Important", self.keep_photo_like_var),
+            ("Suggest Deletion for text-heavy graphics", self.deletion_for_forwards_var),
+            ("Suggest Deletion for extra exact copies", self.deletion_for_duplicates_var),
+        ):
+            row = ttk.Frame(frame)
+            row.pack(fill="x", pady=(8, 0))
+            ttk.Label(row, text=label).pack(side="left", padx=(0, 12))
+            choice = ttk.Combobox(row, values=("On", "Off"), state="readonly", width=5)
+            choice.set("On" if variable.get() else "Off")
+            choice.bind("<<ComboboxSelected>>", lambda _, c=choice, v=variable: v.set(c.get() == "On"))
+            choice.pack(side="right")
+        ttk.Button(frame, text="Done", command=dialog.destroy).pack(anchor="e", pady=(12, 0))
+
     def _start_cleanup(self) -> None:
         policy = CleanupPolicy(
             keep_photo_like=self.keep_photo_like_var.get(),
@@ -1578,6 +1607,7 @@ class PhotoSiftApp:
         self._progress_backend_var.set(f"Active backend: {backend.capabilities.label}")
         self._recommendations.clear()
         self._decisions.clear()
+        self._render_cleanup()
         self._completed_cleanup_folders.difference_update(folders)
         self._refresh_cleanup_queue(selected=folders[0])
         self._cleanup_base_status = f"Analyzing {len(folders)} queued folder(s)..."
@@ -1757,16 +1787,31 @@ class PhotoSiftApp:
             f"Analysis in progress | Important {important} | Review {review} | "
             f"Deletion {deletion} | Completed {len(recommendations)}"
         )
-        self._render_cleanup()
+        self._render_cleanup(items)
         self._update_decision_summary()
 
-    def _render_cleanup(self) -> None:
+    def _render_cleanup(self, added: tuple[ImageRecommendation, ...] | None = None) -> None:
+        if added is not None:
+            self._insert_cleanup_rows((str(item.image.path), item) for item in added)
+            return
         selected_ids = tuple(self.cleanup_tree.selection())
         focused_id = self.cleanup_tree.focus()
         scroll_position = self.cleanup_tree.yview()[0]
         horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
         self._duplicate_highlighted = []
+        self._insert_cleanup_rows(sorted(self._recommendations.items()))
+        visible_ids = set(self.cleanup_tree.get_children())
+        restored = [item_id for item_id in selected_ids if item_id in visible_ids]
+        if restored:
+            self.cleanup_tree.selection_set(restored)
+            self._highlight_duplicate_links()
+        if focused_id in visible_ids:
+            self.cleanup_tree.focus(focused_id)
+        self.cleanup_tree.yview_moveto(scroll_position)
+        self.cleanup_tree.xview_moveto(horizontal_position)
+
+    def _insert_cleanup_rows(self, rows) -> None:
         selected_filter = {
             "All": "all",
             "Important": "important",
@@ -1780,7 +1825,9 @@ class PhotoSiftApp:
             "Forwarded graphic": "forwarded_graphic",
             "Uncertain": "uncertain",
         }.get(self.visual_filter_var.get(), "all")
-        for path, item in sorted(self._recommendations.items()):
+        for path, item in rows:
+            if self.cleanup_tree.exists(path):
+                continue
             if self.unmarked_only_var.get() and item.image.path in self._decisions:
                 continue
             if selected_filter != "all" and item.category != selected_filter:
@@ -1796,15 +1843,6 @@ class PhotoSiftApp:
                 values=(values[0], decision.title(), *values[1:]),
                 tags=(item.category,),
             )
-        visible_ids = set(self.cleanup_tree.get_children())
-        restored = [item_id for item_id in selected_ids if item_id in visible_ids]
-        if restored:
-            self.cleanup_tree.selection_set(restored)
-            self._highlight_duplicate_links()
-        if focused_id in visible_ids:
-            self.cleanup_tree.focus(focused_id)
-        self.cleanup_tree.yview_moveto(scroll_position)
-        self.cleanup_tree.xview_moveto(horizontal_position)
 
     def _select_visible_batch(self) -> None:
         self.cleanup_tree.selection_set(self.cleanup_tree.get_children())
@@ -2707,21 +2745,29 @@ class PhotoSiftApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _poll_workers(self) -> None:
+        latest_progress = None
         try:
-            while True:
-                self._display_progress(self._progress_queue.get_nowait())
+            for _ in range(256):
+                latest_progress = self._progress_queue.get_nowait()
         except queue.Empty:
             pass
+        if latest_progress is not None:
+            self._display_progress(latest_progress)
         partial: list[ImageRecommendation] = []
         try:
-            while True:
+            for _ in range(256):
                 partial.append(self._partial_recommendation_queue.get_nowait())
         except queue.Empty:
+            pass
+        try:
             if partial:
                 self._append_partial_recommendations(tuple(partial))
-        try:
+            if not self._partial_recommendation_queue.empty():
+                return
             while True:
                 succeeded, value, callback = self._work_queue.get_nowait()
+                while not self._progress_queue.empty():
+                    self._progress_queue.get_nowait()
                 self._set_busy(False)
                 self._close_progress_dialog()
                 if not succeeded and callback == self._enrollment_finished:

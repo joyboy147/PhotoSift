@@ -97,7 +97,7 @@ class OpenCvTextGraphicEngine:
         digest = hashlib.sha256(self.model_path.read_bytes())
         settings = (
             f"size={input_size};binary={binary_threshold};"
-            f"polygon={polygon_threshold};classifier=visual-v2"
+            f"polygon={polygon_threshold};classifier=visual-v3"
         )
         if runtime_label not in {"cpu", "opencv-cpu"}:
             settings += f";runtime={runtime_label}"
@@ -128,14 +128,19 @@ class OpenCvTextGraphicEngine:
         white_ratio = float(np.mean(np.all(resized >= 235, axis=2)))
         gray = cv2.cvtColor(resized, cv2.COLOR_BGR2GRAY)
         light_background_ratio = float(np.mean(gray >= 205))
+        line_regions = 0
+        for box in boxes:
+            points = np.asarray(box, dtype=np.float32)
+            width, height = np.ptp(points, axis=0)
+            if height > 0 and width >= 2 * height:
+                line_regions += 1
 
         # Dense textures, railings, frames, leaves, and patterned clothing can
         # produce dozens of tiny OCR candidates. Do not treat that evidence as
         # a forwarded graphic unless the candidates occupy plausible text-sized
         # regions. Light document-like pages remain Review via document_risk.
         enough_text = (
-            (region_count >= 2 and text_area_ratio >= 0.025)
-            or (region_count >= 1 and text_area_ratio >= 0.06)
+            line_regions >= 3 and text_area_ratio >= 0.025
         ) and mean_score >= 0.78 and plausible_text_layout(
             region_count, text_area_ratio
         )
@@ -148,6 +153,8 @@ class OpenCvTextGraphicEngine:
             )
             # Dense slides, boards and article-like layouts on other colours.
             or (region_count >= 7 and text_area_ratio >= 0.09)
+            # A photographed page can have a darker background outside the paper.
+            or (light_background_ratio >= 0.25 and line_regions >= 5)
         )
         return ContentSignals(
             text_region_count=region_count,

@@ -3,6 +3,10 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import Mock
+
+import cv2
+import numpy as np
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -17,6 +21,21 @@ from smart_cleanup.paths import DEFAULT_TEXT_MODEL
 
 
 class ContentTests(unittest.TestCase):
+    def test_single_large_text_candidate_is_uncertain(self) -> None:
+        engine = OpenCvTextGraphicEngine.__new__(OpenCvTextGraphicEngine)
+        engine._cv2 = cv2
+        engine._np = np
+        engine._input_size = 100
+        engine._model = Mock()
+        engine._model.detect.return_value = (
+            np.array([[[5, 5], [75, 5], [75, 20], [5, 20]]]),
+            np.array([0.98]),
+        )
+        signals = engine.analyse_image(np.full((100, 100, 3), 100, dtype=np.uint8))
+        self.assertGreater(signals.text_area_ratio, 0.10)
+        self.assertFalse(signals.likely_text_graphic)
+        self.assertEqual(classify_visual_type(signals), "uncertain")
+
     def test_rejects_dense_cloud_of_tiny_false_text_regions(self) -> None:
         self.assertFalse(plausible_text_layout(53, 0.06))
         self.assertTrue(plausible_text_layout(8, 0.06))
