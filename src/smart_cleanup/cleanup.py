@@ -43,6 +43,7 @@ class CleanupPolicy:
     keep_photo_like: bool = False
     deletion_for_forwards: bool = True
     deletion_for_duplicates: bool = True
+    clean_forwarded_clutter: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -337,9 +338,18 @@ def analyse_cleanup_folder(
                 else ("No face detected, which is unreliable in poor lighting",)
             )
         elif content_signals is not None and content_signals.likely_text_graphic:
+            # A small face inside a strongly text-led graphic may be part of
+            # the artwork. Keep portrait-sized faces and document layouts in Review.
+            incidental_faces = policy.clean_forwarded_clutter and (
+                content_signals.text_area_ratio >= 0.08
+                and all(
+                    face.box[2] * face.box[3] <= 0.06 * image.width * image.height
+                    for face in observations
+                )
+            )
             category = (
                 "suggested_for_deletion"
-                if policy.deletion_for_forwards and not observations
+                if policy.deletion_for_forwards and (not observations or incidental_faces)
                 else "review"
             )
             reasons = (
@@ -443,11 +453,16 @@ def analyse_cleanup_folder(
                     continue
                 index = by_path[duplicate.path]
                 prior = recommendations[index]
+                protected_in_clutter_mode = (
+                    policy.clean_forwarded_clutter
+                    and prior.best_match is not None
+                    and prior.best_match.is_confident
+                )
                 recommendations[index] = replace(
                     prior,
                     category=(
                         "suggested_for_deletion"
-                        if policy.deletion_for_duplicates
+                        if policy.deletion_for_duplicates and not protected_in_clutter_mode
                         else prior.category
                     ),
                     duplicate_of=keeper.path,

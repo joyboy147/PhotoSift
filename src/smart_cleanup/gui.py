@@ -211,6 +211,7 @@ class PhotoSiftApp:
         self.keep_photo_like_var = tk.BooleanVar(value=False)
         self.unmarked_only_var = tk.BooleanVar(value=False)
         self.deletion_for_forwards_var = tk.BooleanVar(value=True)
+        self.clean_forwarded_clutter_var = tk.BooleanVar(value=False)
         self.deletion_for_duplicates_var = tk.BooleanVar(value=True)
         self.face_threshold_var = tk.DoubleVar(value=DEFAULT_FACE_CONFIDENCE)
         self.min_face_size_var = tk.IntVar(value=16)
@@ -1498,9 +1499,15 @@ class PhotoSiftApp:
         frame = ttk.Frame(dialog, padding=16)
         frame.pack(fill="both", expand=True)
         ttk.Label(frame, text="Rules apply on the next scan. Deletion is a classification.").pack(anchor="w")
+        ttk.Label(
+            frame, text="Clean forwarded clutter also considers text-heavy graphics with small faces. "
+            "Protected matches stay protected.",
+            wraplength=440, justify="left",
+        ).pack(anchor="w", pady=(4, 0))
         for label, variable in (
             ("Mark low-text photos Important", self.keep_photo_like_var),
             ("Classify text-heavy graphics as Deletion", self.deletion_for_forwards_var),
+            ("Clean forwarded clutter", self.clean_forwarded_clutter_var),
             ("Classify extra exact copies as Deletion", self.deletion_for_duplicates_var),
         ):
             row = ttk.Frame(frame)
@@ -1517,6 +1524,7 @@ class PhotoSiftApp:
             keep_photo_like=self.keep_photo_like_var.get(),
             deletion_for_forwards=self.deletion_for_forwards_var.get(),
             deletion_for_duplicates=self.deletion_for_duplicates_var.get(),
+            clean_forwarded_clutter=self.clean_forwarded_clutter_var.get(),
         )
         folders = tuple(
             folder

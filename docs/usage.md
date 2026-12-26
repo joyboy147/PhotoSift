@@ -13,6 +13,11 @@ Use **Advanced options** to skip queued folders or change classification rules. 
 **Review likely forwards** shows images in Review that look like forwarded
 graphics. Check the group before applying a batch decision.
 
+Under **Advanced options → Classification rules**, **Clean forwarded clutter**
+lets strong text-heavy graphics qualify for Deletion even when they contain a
+small face. Leave **Classify text-heavy graphics as Deletion** on to use it.
+Confident protected-person matches are kept out of Deletion in this mode.
+
 ## Organize safely
 
 Copy files into `safe`, `review`, and `delete` folders inside

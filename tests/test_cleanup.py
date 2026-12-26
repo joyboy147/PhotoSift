@@ -58,6 +58,42 @@ class FailingFaceEngine(ColorFaceEngine):
 
 
 class CleanupTests(unittest.TestCase):
+    def test_forwarded_clutter_mode_preserves_protected_and_large_faces(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (80, 80), "red").save(reference / "family.png")
+            for name, size, color in (
+                ("small-quote.png", 80, "blue"),
+                ("large-quote.png", 30, "blue"),
+                ("protected-quote.png", 80, "red"),
+            ):
+                Image.new("RGB", (size, size), color).save(cleanup / name)
+            (cleanup / "protected-quote-copy.png").write_bytes(
+                (cleanup / "protected-quote.png").read_bytes()
+            )
+            database = root / "state.sqlite3"
+            engine = ColorFaceEngine()
+            enrollment = enroll_reference_folder(reference, database, engine)
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+            result = analyse_cleanup_folder(
+                cleanup, database, engine, content_engine=FakeContentEngine(),
+                lighting_analyser=lambda _: LightingSignals(140, 0.0, 0.0),
+                policy=CleanupPolicy(clean_forwarded_clutter=True),
+            )
+            self.assertEqual(
+                {item.image.path.name: item.category for item in result.recommendations},
+                {
+                    "small-quote.png": "suggested_for_deletion",
+                    "large-quote.png": "review",
+                    "protected-quote.png": "important",
+                    "protected-quote-copy.png": "important",
+                },
+            )
+
     def test_cleanup_policy_reduces_review_on_a_labeled_collection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
