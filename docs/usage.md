@@ -8,7 +8,7 @@ Choose a reference folder, select **Find people**, then protect the groups you r
 
 Add folders and select **Analyze photos**. Check the reasons behind the classifications and mark your decisions. Use the visual-type filter and **Select all visible** for bulk decisions after checking the items. A visual type is an estimate.
 
-Use **Advanced options** to reorder or skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
+Use **Advanced options** to skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
 
 ## Organize safely
 
@@ -21,14 +21,13 @@ Choose a source folder in **Organize** before reviewing a Recycle Bin plan.
 Each plan covers one folder and requires a fresh safety audit and a typed
 confirmation.
 
-For a hands-off first pass, open **Advanced options**, enable automatic copying and choose
-a destination before analysis. PhotoSift copies classifications only after the
-complete folder queue finishes; originals remain untouched and `delete` is
-still a review folder, not permanent deletion.
+Copying starts when you confirm it in **Organize**.
 
 ## Processing mode
 
 Standard packages run on CPU. For optional NVIDIA acceleration, see the [CUDA guide](optional-cuda.md). Use `uv run photosift doctor` to check which modes are available.
+Processing overrides, the local database location, and face detection thresholds
+are under **Settings → Show advanced settings**.
 
 ## Keyboard shortcuts
 

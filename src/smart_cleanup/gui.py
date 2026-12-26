@@ -123,25 +123,6 @@ def folder_display_name(value: str) -> str:
     return folder.name or str(folder)
 
 
-def move_queue_selection(
-    folders: list[Path], selected_indices: tuple[int, ...], direction: int
-) -> tuple[list[Path], tuple[int, ...]]:
-    """Move selected queue rows by one position while preserving their order."""
-    if direction not in {-1, 1}:
-        raise ValueError("direction must be -1 or 1")
-    moved = list(folders)
-    selected = set(selected_indices)
-    order = range(len(moved)) if direction < 0 else range(len(moved) - 1, -1, -1)
-    for index in order:
-        target = index + direction
-        if index not in selected or target < 0 or target >= len(moved):
-            continue
-        if target in selected:
-            continue
-        moved[index], moved[target] = moved[target], moved[index]
-        selected.remove(index)
-        selected.add(target)
-    return moved, tuple(sorted(selected))
 
 
 DUPLICATE_LINK_TAG = "duplicate_link"
@@ -202,8 +183,6 @@ class PhotoSiftApp:
         self._skipped_cleanup_folders: set[Path] = set()
         self.reference_name_var = tk.StringVar(value="No folder selected")
         self.cleanup_name_var = tk.StringVar(value="No folder selected")
-        self.auto_organize_var = tk.BooleanVar(value=False)
-        self.auto_destination_var = tk.StringVar()
         self.person_label_var = tk.StringVar()
         self.cluster_status_var = tk.StringVar(value="Enrol a reference folder to begin.")
         self.cleanup_status_var = tk.StringVar(value="No cleanup analysis has run.")
@@ -738,14 +717,6 @@ class PhotoSiftApp:
         ).pack(fill="x")
         queue_advanced = ttk.Frame(queue_actions)
         queue_advanced.pack(fill="x")
-        reorder_row = ttk.Frame(queue_advanced)
-        reorder_row.pack(fill="x", pady=(5, 0))
-        ttk.Button(
-            reorder_row, text="Up", command=lambda: self._move_cleanup_folders(-1)
-        ).pack(side="left", fill="x", expand=True)
-        ttk.Button(
-            reorder_row, text="Down", command=lambda: self._move_cleanup_folders(1)
-        ).pack(side="left", fill="x", expand=True, padx=(5, 0))
         for label, skip in (("Skip selected", True), ("Include selected", False)):
             ttk.Button(
                 queue_advanced, text=label,
@@ -757,25 +728,6 @@ class PhotoSiftApp:
         self.cleanup_queue_list.bind(
             "<<ListboxSelect>>", self._select_cleanup_queue_item
         )
-        auto_row = ttk.Frame(controls)
-        auto_row.grid(row=3, column=1, columnspan=3, sticky="ew", padx=8, pady=(7, 0))
-        auto_label = tk.StringVar(value="Auto-copy is off")
-        ttk.Button(
-            auto_row, text="Set up auto-copy...", command=self._choose_auto_destination,
-        ).pack(side="left")
-
-        def update_auto_label(*_: str) -> None:
-            destination = self.auto_destination_var.get()
-            auto_label.set(f"Auto-copy to: {destination}" if self.auto_organize_var.get() else "Auto-copy is off")
-
-        self.auto_organize_var.trace_add("write", update_auto_label)
-        self.auto_destination_var.trace_add("write", update_auto_label)
-        ttk.Button(
-            auto_row, text="Turn off", command=lambda: self.auto_organize_var.set(False),
-        ).pack(side="right")
-        auto_status = ttk.Label(auto_row, textvariable=auto_label, justify="left")
-        auto_status.pack(side="bottom", fill="x")
-        self._wrap_to(auto_status, auto_row)
         controls.columnconfigure(1, weight=1)
 
         rules_button = ttk.Button(
@@ -788,11 +740,11 @@ class PhotoSiftApp:
 
         def toggle_advanced() -> None:
             if advanced_visible.get():
-                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row, rules_button):
+                for widget in (location_label, location_entry, self.cleanup_open_button, rules_button):
                     widget.grid()
                 queue_advanced.pack(fill="x")
             else:
-                for widget in (location_label, location_entry, self.cleanup_open_button, auto_row, rules_button):
+                for widget in (location_label, location_entry, self.cleanup_open_button, rules_button):
                     widget.grid_remove()
                 queue_advanced.pack_forget()
 
@@ -942,11 +894,9 @@ class PhotoSiftApp:
         self.cleanup_primary_preview.pack(fill="both", expand=True)
         self.cleanup_duplicate_preview = ttk.Label(
             preview_images,
-            text="Exact duplicate comparison appears here.",
             anchor="center",
             justify="center",
         )
-        self.cleanup_duplicate_preview.pack(fill="both", expand=True, pady=(8, 0))
         self.cleanup_detail_label = ttk.Label(
             preview_frame, text="", wraplength=320, justify="left"
         )
@@ -1077,7 +1027,21 @@ class PhotoSiftApp:
         self.theme_box.grid(row=0, column=1, sticky="w", padx=10)
         self.theme_box.bind("<<ComboboxSelected>>", self._change_theme)
 
-        performance = ttk.LabelFrame(frame, text="Performance", padding=10)
+        technical = ttk.Frame(frame)
+        advanced_visible = tk.BooleanVar(value=False)
+
+        def toggle_technical_settings() -> None:
+            if advanced_visible.get():
+                technical.pack(fill="x")
+            else:
+                technical.pack_forget()
+
+        ttk.Checkbutton(
+            frame, text="Show advanced settings", variable=advanced_visible,
+            command=toggle_technical_settings,
+        ).pack(anchor="w", pady=(6, 0))
+
+        performance = ttk.LabelFrame(technical, text="Performance", padding=10)
         performance.pack(fill="x", pady=(12, 0))
         ttk.Label(performance, text="Processing mode").grid(row=0, column=0, sticky="w")
         ttk.Combobox(
@@ -1098,7 +1062,7 @@ class PhotoSiftApp:
             justify="left",
         ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
 
-        data = ttk.LabelFrame(frame, text="Data and privacy", padding=10)
+        data = ttk.LabelFrame(technical, text="Data and privacy", padding=10)
         data.pack(fill="x", pady=(12, 0))
         ttk.Label(data, text="Local database").grid(row=0, column=0, sticky="w")
         ttk.Entry(data, textvariable=self.database_var, state="readonly").grid(
@@ -1112,7 +1076,7 @@ class PhotoSiftApp:
         ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
         data.columnconfigure(1, weight=1)
 
-        advanced = ttk.LabelFrame(frame, text="Advanced face detection", padding=10)
+        advanced = ttk.LabelFrame(technical, text="Advanced face detection", padding=10)
         advanced.pack(fill="x", pady=(12, 0))
         ttk.Label(advanced, text="Face confidence").grid(row=0, column=0, sticky="w")
         ttk.Spinbox(
@@ -1235,18 +1199,6 @@ class PhotoSiftApp:
         self._skipped_cleanup_folders.difference_update(removed)
         self._refresh_cleanup_queue()
 
-    def _move_cleanup_folders(self, direction: int) -> None:
-        selected = tuple(int(index) for index in self.cleanup_queue_list.curselection())
-        if not selected:
-            return
-        self._cleanup_folders, moved_selection = move_queue_selection(
-            self._cleanup_folders, selected, direction
-        )
-        selected_folder = self._cleanup_folders[moved_selection[0]]
-        self._refresh_cleanup_queue(selected=selected_folder)
-        self.cleanup_queue_list.selection_clear(0, "end")
-        for index in moved_selection:
-            self.cleanup_queue_list.selection_set(index)
 
     def _set_cleanup_skip(self, skip: bool) -> None:
         selected = tuple(int(index) for index in self.cleanup_queue_list.curselection())
@@ -1265,15 +1217,6 @@ class PhotoSiftApp:
         self._skipped_cleanup_folders.clear()
         self._refresh_cleanup_queue()
 
-    def _choose_auto_destination(self) -> None:
-        selected = choose_folder(
-            title="Choose automatic organization destination",
-            initialdir=self.auto_destination_var.get().strip() or None,
-            parent=self.root,
-        )
-        if selected:
-            self.auto_destination_var.set(selected)
-            self.auto_organize_var.set(True)
 
     def _open_selected_folder(self, variable: tk.StringVar, label: str) -> None:
         value = variable.get().strip()
@@ -1575,31 +1518,6 @@ class PhotoSiftApp:
                 "Add a cleanup folder or include at least one skipped folder.",
             )
             return
-        if self.auto_organize_var.get():
-            destination = self.auto_destination_var.get().strip()
-            if not destination:
-                messagebox.showwarning(
-                    "Destination required",
-                    "Choose a destination for automatic organization first.",
-                )
-                return
-            destination_path = Path(destination).expanduser().resolve()
-            if any(
-                destination_path == folder or folder in destination_path.parents
-                for folder in folders
-            ):
-                messagebox.showwarning(
-                    "Unsafe destination",
-                    "The automatic destination must not be inside a queued source folder.",
-                )
-                return
-            if not messagebox.askyesno(
-                "Confirm automatic organization",
-                "After all queued folders are analysed, automatically copy the "
-                "classifications into safe, review, and delete folders at:\n\n"
-                f"{destination}\n\nOriginal files will remain in place.",
-            ):
-                return
         database = self.database_var.get().strip()
         try:
             threshold, min_size = self._face_settings()
@@ -1728,72 +1646,6 @@ class PhotoSiftApp:
         self.cleanup_status_var.set(self._cleanup_base_status)
         self._render_cleanup()
         self._update_decision_summary()
-        if self.auto_organize_var.get() and recommendations:
-            self.root.after_idle(self._start_automatic_organization)
-
-    def _start_automatic_organization(self) -> None:
-        destination = self.auto_destination_var.get().strip()
-        if not destination or not self._recommendations:
-            return
-        recommendations = tuple(self._recommendations.values())
-        decisions = dict(self._decisions)
-        roots = sorted(
-            {item.image.root.resolve() for item in recommendations}, key=str
-        )
-
-        def organize(progress, cancel_event, pause_controller):
-            completed = []
-            skipped = []
-            failed = []
-            cancelled = False
-            used_labels: set[str] = set()
-            for root in roots:
-                label = root.name or "source"
-                base_label = label
-                suffix = 2
-                while label.casefold() in used_labels:
-                    label = f"{base_label}-{suffix}"
-                    suffix += 1
-                used_labels.add(label.casefold())
-                group = tuple(
-                    item for item in recommendations if item.image.root.resolve() == root
-                )
-                result = segregate_recommendations(
-                    root,
-                    group,
-                    decisions,
-                    mode="copy",
-                    layout="external",
-                    destination_root=destination,
-                    source_prefix=label if len(roots) > 1 else None,
-                    visual_subfolders=True,
-                    progress=progress,
-                    cancel_event=cancel_event,
-                    pause_controller=pause_controller,
-                )
-                completed.extend(result.completed)
-                skipped.extend(result.skipped)
-                failed.extend(result.failed)
-                if result.cancelled:
-                    cancelled = True
-                    break
-            return SegregationResult(
-                mode="copy",
-                completed=tuple(completed),
-                skipped=tuple(skipped),
-                failed=tuple(failed),
-                cancelled=cancelled,
-            )
-
-        self._run_with_progress(
-            organize,
-            self._segregation_finished,
-            title="Organizing photos",
-            description=(
-                "PhotoSift is copying completed classifications to the chosen "
-                "destination. Original files remain in place."
-            ),
-        )
 
     def _append_partial_recommendations(
         self, items: tuple[ImageRecommendation, ...]
@@ -2259,6 +2111,10 @@ class PhotoSiftApp:
     def _show_cleanup_preview(self, _event: object | None = None) -> None:
         selected = self._selected_recommendations()
         if not selected:
+            self._cleanup_preview_photos.clear()
+            self.cleanup_primary_preview.configure(image="", text="Select an image to preview it.")
+            self.cleanup_duplicate_preview.pack_forget()
+            self.cleanup_detail_label.configure(text="")
             return
         item = selected[0]
         self._cleanup_preview_photos.clear()
@@ -2276,6 +2132,7 @@ class PhotoSiftApp:
             )
 
         if item.duplicate_of is not None:
+            self.cleanup_duplicate_preview.pack(fill="both", expand=True, pady=(8, 0))
             try:
                 duplicate = self._thumbnail(item.duplicate_of, (300, 250))
                 self._cleanup_preview_photos.append(duplicate)
@@ -2289,9 +2146,7 @@ class PhotoSiftApp:
                     image="", text=f"Retained-copy preview unavailable:\n{error}"
                 )
         else:
-            self.cleanup_duplicate_preview.configure(
-                image="", text="This classification is not an exact duplicate."
-            )
+            self.cleanup_duplicate_preview.pack_forget()
         decision = self._decisions.get(item.image.path, "none")
         self.cleanup_detail_label.configure(
             text=(

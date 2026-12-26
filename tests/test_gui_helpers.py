@@ -10,7 +10,6 @@ from smart_cleanup.gui import (
     adaptive_window_size,
     folder_display_name,
     format_bytes,
-    move_queue_selection,
     recommendation_values,
 )
 from smart_cleanup.cleanup import ImageRecommendation
@@ -82,16 +81,6 @@ class GuiHelperTests(unittest.TestCase):
         self.assertEqual(adaptive_window_size(1366, 768), (1180, 668))
         self.assertEqual(adaptive_window_size(800, 600), (720, 500))
 
-    def test_moves_multiple_queue_rows_without_reordering_the_selection(self) -> None:
-        folders = [Path(name) for name in ("a", "b", "c", "d")]
-
-        moved_up, selected_up = move_queue_selection(folders, (1, 2), -1)
-        moved_down, selected_down = move_queue_selection(folders, (1, 2), 1)
-
-        self.assertEqual([item.name for item in moved_up], ["b", "c", "a", "d"])
-        self.assertEqual(selected_up, (0, 1))
-        self.assertEqual([item.name for item in moved_down], ["a", "d", "b", "c"])
-        self.assertEqual(selected_down, (2, 3))
 
 
 if __name__ == "__main__":
