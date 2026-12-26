@@ -10,6 +10,14 @@ Add folders and select **Analyze photos**. Check the reasons behind the classifi
 
 Use **Advanced options** to skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
 
+When adding a folder, open **Scan options** to enable **Text cleanup** for
+that folder and its subfolders. It starts off for each new folder. When on,
+clear text-heavy images with no detected face can be classified as Deletion.
+The queue shows **Text cleanup: On**, and **Change scan option** under
+Advanced lets you change it for a selected folder before the next scan.
+Enable this only for folders where you are comfortable reviewing text-heavy
+images in the Deletion category. Protected-person matches stay protected.
+
 **Review likely forwards** shows images in Review that look like forwarded
 graphics. Check the group before applying a batch decision.
 

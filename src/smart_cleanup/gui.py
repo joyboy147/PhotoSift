@@ -7,6 +7,7 @@ import threading
 import tkinter as tk
 import tkinter.font as tkfont
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 from typing import Any
@@ -200,6 +201,7 @@ class PhotoSiftApp:
         self._cleanup_folders: list[Path] = []
         self._completed_cleanup_folders: set[Path] = set()
         self._skipped_cleanup_folders: set[Path] = set()
+        self._text_cleanup_folders: set[Path] = set()
         self.reference_name_var = tk.StringVar(value="No folder selected")
         self.cleanup_name_var = tk.StringVar(value="No folder selected")
         self.person_label_var = tk.StringVar()
@@ -745,6 +747,9 @@ class PhotoSiftApp:
         ttk.Button(
             queue_advanced, text="Clear", command=self._clear_cleanup_folders
         ).pack(fill="x", pady=(5, 0))
+        ttk.Button(
+            queue_advanced, text="Change scan option...", command=self._edit_folder_scan_options,
+        ).pack(fill="x", pady=(5, 0))
         self.cleanup_queue_list.bind(
             "<<ListboxSelect>>", self._select_cleanup_queue_item
         )
@@ -1157,8 +1162,63 @@ class PhotoSiftApp:
                         "the same photos twice.",
                     )
                     return
-            self._cleanup_folders.append(folder)
+            self._show_folder_scan_options(folder, adding=True)
+
+    def _edit_folder_scan_options(self) -> None:
+        selected = self.cleanup_queue_list.curselection()
+        if len(selected) != 1:
+            messagebox.showinfo("Choose one folder", "Select one folder to change its scan option.")
+            return
+        self._show_folder_scan_options(self._cleanup_folders[selected[0]], adding=False)
+
+    def _show_folder_scan_options(self, folder: Path, *, adding: bool) -> None:
+        dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
+        dialog.title("Add folder" if adding else "Folder scan options")
+        dialog.transient(self.root)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=16)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(frame, text=str(folder), wraplength=440).pack(anchor="w")
+        settings = ttk.Frame(frame)
+        show_options = tk.BooleanVar(value=not adding)
+        enabled = tk.BooleanVar(value=not adding and folder in self._text_cleanup_folders)
+
+        def toggle_options() -> None:
+            if show_options.get():
+                settings.pack(fill="x", before=buttons, pady=(8, 0))
+            else:
+                settings.pack_forget()
+
+        _text_toggle(
+            frame, show_options, "Show scan options", "Hide scan options", toggle_options,
+        ).pack(anchor="w", pady=(8, 0))
+        ttk.Label(
+            settings, text="Classify clear text-heavy images as Deletion"
+        ).pack(anchor="w")
+        _text_toggle(settings, enabled, "Text cleanup: Off", "Text cleanup: On").pack(anchor="w", pady=4)
+        ttk.Label(
+            settings,
+            text="Applies to this folder and its subfolders. Protected-person matches "
+            "stay protected. Analysis does not delete files.",
+            wraplength=440, justify="left",
+        ).pack(anchor="w")
+        buttons = ttk.Frame(frame)
+        buttons.pack(fill="x", pady=(12, 0))
+
+        def save() -> None:
+            if adding:
+                self._cleanup_folders.append(folder)
+            if enabled.get():
+                self._text_cleanup_folders.add(folder)
+            else:
+                self._text_cleanup_folders.discard(folder)
             self._refresh_cleanup_queue(selected=folder)
+            dialog.destroy()
+
+        ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")
+        ttk.Button(buttons, text="Add folder" if adding else "Save", command=save).pack(side="right", padx=(0, 8))
+        toggle_options()
 
     def _refresh_cleanup_queue(self, *, selected: Path | None = None) -> None:
         self.cleanup_queue_list.delete(0, "end")
@@ -1169,7 +1229,8 @@ class PhotoSiftApp:
                 state = "Done"
             else:
                 state = "Ready"
-            self.cleanup_queue_list.insert("end", f"[{state}] {folder}")
+            text_cleanup = " [Text cleanup: On]" if folder in self._text_cleanup_folders else ""
+            self.cleanup_queue_list.insert("end", f"[{state}]{text_cleanup} {folder}")
         if selected is None and self._cleanup_folders:
             selected = self._cleanup_folders[0]
         if selected is not None and selected in self._cleanup_folders:
@@ -1213,6 +1274,7 @@ class PhotoSiftApp:
         ]
         self._completed_cleanup_folders.difference_update(removed)
         self._skipped_cleanup_folders.difference_update(removed)
+        self._text_cleanup_folders.difference_update(removed)
         self._refresh_cleanup_queue()
 
 
@@ -1231,6 +1293,7 @@ class PhotoSiftApp:
         self._cleanup_folders.clear()
         self._completed_cleanup_folders.clear()
         self._skipped_cleanup_folders.clear()
+        self._text_cleanup_folders.clear()
         self._refresh_cleanup_queue()
 
 
@@ -1541,6 +1604,7 @@ class PhotoSiftApp:
                 "Add a cleanup folder or include at least one skipped folder.",
             )
             return
+        text_cleanup_folders = frozenset(self._text_cleanup_folders)
         database = self.database_var.get().strip()
         try:
             threshold, min_size = self._face_settings()
@@ -1617,7 +1681,7 @@ class PhotoSiftApp:
                         cancel_event=cancel_event,
                         pause_controller=pause_controller,
                         result_callback=self._partial_recommendation_queue.put,
-                        policy=policy,
+                        policy=replace(policy, text_cleanup=folder in text_cleanup_folders),
                     )
                 )
             return tuple(summaries)

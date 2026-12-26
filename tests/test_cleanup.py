@@ -58,6 +58,42 @@ class FailingFaceEngine(ColorFaceEngine):
 
 
 class CleanupTests(unittest.TestCase):
+    def test_folder_text_cleanup_changes_clear_documents_only_when_enabled(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference = root / "reference"
+            cleanup = root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            for folder, name, color in (
+                (reference, "family.png", "red"),
+                (cleanup, "document.png", "white"),
+                (cleanup, "protected-document.png", "red"),
+                (cleanup, "face-document.png", "blue"),
+                (cleanup, "no-text.png", "green"),
+            ):
+                Image.new("RGB", (80, 80), color).save(folder / name)
+            database = root / "state.sqlite3"
+            engine = ColorFaceEngine()
+            enrollment = enroll_reference_folder(reference, database, engine)
+            PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
+
+            for enabled in (False, True):
+                result = analyse_cleanup_folder(
+                    cleanup, database, engine, content_engine=FakeContentEngine(),
+                    lighting_analyser=lambda _: LightingSignals(140, 0.0, 0.0),
+                    policy=CleanupPolicy(text_cleanup=enabled),
+                )
+                self.assertEqual(
+                    {item.image.path.name: item.category for item in result.recommendations},
+                    {
+                        "document.png": "suggested_for_deletion" if enabled else "review",
+                        "protected-document.png": "important",
+                        "face-document.png": "review",
+                        "no-text.png": "review",
+                    },
+                )
+
     def test_forwarded_clutter_mode_preserves_protected_and_large_faces(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

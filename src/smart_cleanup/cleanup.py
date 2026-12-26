@@ -44,6 +44,7 @@ class CleanupPolicy:
     deletion_for_forwards: bool = True
     deletion_for_duplicates: bool = True
     clean_forwarded_clutter: bool = False
+    text_cleanup: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,12 +322,20 @@ def analyse_cleanup_folder(
                 f"Match similarity: {best_match.similarity:.3f}",
             )
         elif content_signals is not None and content_signals.document_risk:
-            category = "review"
+            folder_rule_applies = (
+                policy.text_cleanup and not observations and not lighting_reasons
+                and content_signals.text_region_count >= 3
+                and content_signals.text_area_ratio >= 0.06
+                and content_signals.mean_text_score >= 0.85
+            )
+            category = "suggested_for_deletion" if folder_rule_applies else "review"
             reasons = (
-                "Text-heavy white document-like image; manual review required",
+                "Clear text-heavy layout; folder text cleanup is enabled"
+                if folder_rule_applies
+                else "Text-heavy document-like image; manual review required",
                 f"Detected text regions: {content_signals.text_region_count}",
             )
-            if content_signals.likely_text_graphic:
+            if content_signals.likely_text_graphic and not folder_rule_applies:
                 reasons = ("Forwarded-looking graphic with document-like text; check before marking", *reasons[1:])
         elif lighting_reasons:
             # Must precede the meme rule: dark photos never get a content-based
@@ -453,8 +462,8 @@ def analyse_cleanup_folder(
                     continue
                 index = by_path[duplicate.path]
                 prior = recommendations[index]
-                protected_in_clutter_mode = (
-                    policy.clean_forwarded_clutter
+                protected_in_cleanup_mode = (
+                    (policy.clean_forwarded_clutter or policy.text_cleanup)
                     and prior.best_match is not None
                     and prior.best_match.is_confident
                 )
@@ -462,7 +471,7 @@ def analyse_cleanup_folder(
                     prior,
                     category=(
                         "suggested_for_deletion"
-                        if policy.deletion_for_duplicates and not protected_in_clutter_mode
+                        if policy.deletion_for_duplicates and not protected_in_cleanup_mode
                         else prior.category
                     ),
                     duplicate_of=keeper.path,
