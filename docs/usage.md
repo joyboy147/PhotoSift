@@ -8,28 +8,30 @@ Choose a reference folder, select **Find people**, then protect the groups you r
 
 Add folders and select **Analyze photos**. Check the reasons behind the classifications and mark your decisions. Use the visual-type filter and **Select all visible** for bulk decisions after checking the items. A visual type is an estimate.
 
-Use **Advanced options** to skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
+Use **Add folder** and **Remove** to choose which folders to scan. Global
+classification rules are under **Settings → Show advanced settings**.
 
 When adding a folder, open **Scan options** to enable **Text cleanup** for
 that folder and its subfolders. It starts off for each new folder. When on,
 clear text-heavy images with no detected face can be classified as Deletion.
-The queue shows **Text cleanup: On**, and **Change scan option** under
-Advanced lets you change it for a selected folder before the next scan.
+The folder list shows **Text cleanup: On**. Select a folder and use
+**Scan options** to change it before the next scan.
 Enable this only for folders where you are comfortable reviewing text-heavy
 images in the Deletion category. Protected-person matches stay protected.
 
 **Review likely forwards** shows images in Review that look like forwarded
 graphics. Check the group before applying a batch decision.
 
-Under **Advanced options → Classification rules**, **Clean forwarded clutter**
+Under **Settings → Show advanced settings → Classification rules**, **Clean forwarded clutter**
 lets strong text-heavy graphics qualify for Deletion even when they contain a
 small face. Leave **Classify text-heavy graphics as Deletion** on to use it.
 Confident protected-person matches are kept out of Deletion in this mode.
 
 ## Organize safely
 
-Copy files into `safe`, `review`, and `delete` folders inside
-the source structure or in a completely separate destination. You can
+Copy files into `safe`, `review`, and `delete` folders inside each
+source folder or choose a separate destination under **Advanced options**.
+Multiple source folders require a separate destination. You can
 optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
 subfolders or switch from Copy to Move under **Advanced options**.
 `Deletion` is an app classification and **Delete** records your decision.

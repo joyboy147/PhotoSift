@@ -17,12 +17,10 @@ from smart_cleanup.models import ImageRecord
 
 
 class GuiHelperTests(unittest.TestCase):
-    def test_all_skipped_folders_do_not_fall_back_to_the_selected_folder(self) -> None:
+    def test_empty_folder_list_does_not_scan_a_stale_selection(self) -> None:
         app = Mock()
-        folder = Path("skipped")
-        app._cleanup_folders = [folder]
-        app._skipped_cleanup_folders = {folder}
-        app.cleanup_var.get.return_value = str(folder)
+        app._cleanup_folders = []
+        app.cleanup_var.get.return_value = "previous-folder"
         with patch("smart_cleanup.gui.messagebox.showwarning") as warning:
             PhotoSiftApp._start_cleanup(app)
         warning.assert_called_once()
