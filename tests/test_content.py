@@ -21,6 +21,31 @@ from smart_cleanup.paths import DEFAULT_TEXT_MODEL
 
 
 class ContentTests(unittest.TestCase):
+    def test_centered_quote_card_and_structured_page_stay_distinct(self) -> None:
+        engine = OpenCvTextGraphicEngine.__new__(OpenCvTextGraphicEngine)
+        engine._cv2 = cv2
+        engine._np = np
+        engine._input_size = 100
+        engine._model = Mock()
+        picture = np.full((100, 100, 3), 255, dtype=np.uint8)
+        centered = np.array([
+            [[25, y], [75, y], [75, y + 6], [25, y + 6]]
+            for y in range(10, 80, 12)
+        ])
+        artwork = picture.copy()
+        artwork[:40, :] = (160, 45, 20)
+        dense_page = np.concatenate((centered, centered + [0, 3], centered + [0, 6]))
+        for image, boxes, expected, document_risk in (
+            (picture, centered, "forwarded_graphic", False),
+            (picture, centered - [18, 0], "document_like", True),
+            (artwork, centered - [18, 0], "forwarded_graphic", False),
+            (artwork, dense_page, "document_like", True),
+        ):
+            engine._model.detect.return_value = (boxes, np.full(len(boxes), 0.98))
+            signals = engine.analyse_image(image)
+            self.assertEqual(classify_visual_type(signals), expected)
+            self.assertEqual(signals.document_risk, document_risk)
+
     def test_single_large_text_candidate_is_uncertain(self) -> None:
         engine = OpenCvTextGraphicEngine.__new__(OpenCvTextGraphicEngine)
         engine._cv2 = cv2

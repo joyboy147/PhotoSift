@@ -37,6 +37,10 @@ the Recycle Bin requires a separate safety audit.
 ## Large-folder workflow
 
 Filter by visual type and inspect the results before applying a batch decision.
+`Review likely forwards` opens the Review group for forwarded-looking graphics.
+Clear quote cards and memes can go to Deletion directly. Newspaper clippings
+with page-like layouts may stay in Review because appearance does not show
+whether the clipping was forwarded or saved deliberately.
 `Ctrl+A` selects all visible rows, including any misclassified images in that
 filter. See [desktop usage](usage.md#review-classifications).
 

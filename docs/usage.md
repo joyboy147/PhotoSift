@@ -10,6 +10,9 @@ Add folders and select **Analyze photos**. Check the reasons behind the classifi
 
 Use **Advanced options** to skip queued folders or change classification rules. A run with all entries skipped will ask you to include a folder.
 
+**Review likely forwards** shows images in Review that look like forwarded
+graphics. Check the group before applying a batch decision.
+
 ## Organize safely
 
 Copy files into `safe`, `review`, and `delete` folders inside

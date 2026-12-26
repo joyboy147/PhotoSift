@@ -325,6 +325,8 @@ def analyse_cleanup_folder(
                 "Text-heavy white document-like image; manual review required",
                 f"Detected text regions: {content_signals.text_region_count}",
             )
+            if content_signals.likely_text_graphic:
+                reasons = ("Forwarded-looking graphic with document-like text; check before marking", *reasons[1:])
         elif lighting_reasons:
             # Must precede the meme rule: dark photos never get a content-based
             # deletion suggestion.

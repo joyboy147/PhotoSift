@@ -966,8 +966,16 @@ class PhotoSiftApp:
             selection_row, self.unmarked_only_var,
             "Show only undecided", "Include decided photos", self._render_cleanup,
         ).pack(side="left", padx=(8, 0))
+        ttk.Button(
+            selection_row, text="Review likely forwards", command=self._review_likely_forwards
+        ).pack(side="left", padx=(8, 0))
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
+
+    def _review_likely_forwards(self) -> None:
+        self.category_filter_var.set("Review")
+        self.visual_filter_var.set("Forwarded graphic")
+        self._render_cleanup()
 
     def _build_organize_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(

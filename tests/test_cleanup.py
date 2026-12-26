@@ -41,6 +41,8 @@ class FakeContentEngine:
 
     def analyse(self, image_path: str | Path) -> ContentSignals:
         name = Path(image_path).stem
+        if name == "ambiguous-card":
+            return ContentSignals(6, 0.1, 0.8, 0.98, True, True)
         if "quote" in name:
             return ContentSignals(4, 0.1, 0.1, 0.98, True, False)
         if "document" in name:
@@ -252,6 +254,7 @@ class CleanupTests(unittest.TestCase):
             Image.new("RGB", (20, 20), "green").save(cleanup / "quote.png")
             Image.new("RGB", (20, 20), "white").save(cleanup / "document.png")
             Image.new("RGB", (20, 20), "red").save(cleanup / "family-quote.png")
+            Image.new("RGB", (20, 20), "yellow").save(cleanup / "ambiguous-card.png")
             database = root / "state.sqlite3"
             enrollment = enroll_reference_folder(reference, database, ColorFaceEngine())
             PeopleStore(database).protect_clusters([enrollment.clusters[0].cluster_id])
@@ -266,6 +269,8 @@ class CleanupTests(unittest.TestCase):
             by_name = {item.image.path.name: item for item in summary.recommendations}
             self.assertEqual(by_name["quote.png"].category, "suggested_for_deletion")
             self.assertEqual(by_name["document.png"].category, "review")
+            self.assertEqual(by_name["ambiguous-card.png"].category, "review")
+            self.assertEqual(by_name["ambiguous-card.png"].visual_type, "forwarded_graphic")
             self.assertEqual(by_name["family-quote.png"].category, "important")
             self.assertEqual(by_name["quote.png"].visual_type, "forwarded_graphic")
             self.assertEqual(by_name["document.png"].visual_type, "document_like")
