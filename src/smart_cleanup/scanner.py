@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from pathlib import Path
 
@@ -24,9 +24,12 @@ SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
 HASH_CHUNK_SIZE = 1024 * 1024
 
 
-def _candidate_files(root: Path, *, skip_buckets: bool = False) -> Iterator[Path]:
+def _candidate_files(
+    root: Path, *, skip_buckets: bool = False,
+    on_error: Callable[[OSError], None] | None = None,
+) -> Iterator[Path]:
     """Yield supported regular files without following directory symlinks."""
-    for current, directories, filenames in os.walk(root, followlinks=False):
+    for current, directories, filenames in os.walk(root, onerror=on_error, followlinks=False):
         directories[:] = sorted(
             name
             for name in directories
@@ -35,7 +38,11 @@ def _candidate_files(root: Path, *, skip_buckets: bool = False) -> Iterator[Path
         )
         for name in sorted(filenames):
             path = Path(current) / name
-            if path.suffix.lower() in SUPPORTED_EXTENSIONS and not path.is_symlink():
+            if (
+                path.suffix.lower() in SUPPORTED_EXTENSIONS
+                and not path.is_symlink()
+                and path.is_file()
+            ):
                 yield path
 
 
@@ -106,7 +113,13 @@ def scan_folder(
     processed_bytes = 0
     completed = 0
     discovered = 0
-    candidates = _candidate_files(root, skip_buckets=role == "cleanup")
+    def record_walk_error(error: OSError) -> None:
+        path = Path(error.filename) if error.filename else root
+        failures.append(ScanFailure(path=path, reason=error.strerror or str(error)))
+
+    candidates = _candidate_files(
+        root, skip_buckets=role == "cleanup", on_error=record_walk_error,
+    )
     exhausted = False
     pending: dict[Future[ImageRecord], tuple[Path, int]] = {}
     expected_errors = (

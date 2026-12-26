@@ -4,11 +4,13 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.models import ImageRecord
+from smart_cleanup.progress import PauseController
 from smart_cleanup.scanner import inspect_image
 from smart_cleanup.segregation import (
     _copy_verified,
@@ -128,6 +130,95 @@ class SegregationTests(unittest.TestCase):
             self.assertTrue(photo.exists())
             self.assertTrue((destination / "safe" / "album" / "photo.png").exists())
 
+    def test_external_copy_handles_multiple_files_and_an_idempotent_retry(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            source = workspace / "source"
+            source.mkdir()
+            target = workspace / "output"
+            items = []
+            for name, color in (("first.png", "red"), ("second.png", "green")):
+                path = source / name
+                Image.new("RGB", (20, 20), color).save(path)
+                items.append(recommendation(path, source, "important"))
+            first = segregate_recommendations(
+                source, tuple(items), {}, layout="external", destination_root=target,
+            )
+            self.assertEqual(len(first.completed), 2)
+            self.assertFalse(first.failed)
+            retry = segregate_recommendations(
+                source, tuple(items), {}, layout="external", destination_root=target,
+            )
+            self.assertEqual(len(retry.skipped), 2)
+            self.assertFalse(retry.failed)
+            self.assertTrue(all(item.image.path.is_file() for item in items))
+
+    def test_external_copy_refuses_symlink_in_destination_subfolder(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            workspace = Path(directory)
+            source = workspace / "source"
+            (source / "album").mkdir(parents=True)
+            photo = source / "album" / "photo.png"
+            Image.new("RGB", (20, 20)).save(photo)
+            outside = workspace / "outside"
+            outside.mkdir()
+            target = workspace / "output"
+            (target / "safe").mkdir(parents=True)
+            try:
+                (target / "safe" / "album").symlink_to(outside, target_is_directory=True)
+            except OSError as error:
+                self.skipTest(f"Cannot create a symlink: {error}")
+            result = segregate_recommendations(
+                source, (recommendation(photo, source, "important"),), {},
+                layout="external", destination_root=target,
+            )
+            self.assertEqual(len(result.failed), 1)
+            self.assertFalse((outside / "photo.png").exists())
+
+    def test_move_refuses_destination_created_after_plan(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20), "red").save(photo)
+            target = root / "review" / photo.name
+            item = recommendation(photo, root, "review")
+
+            def conflict(*_args):
+                target.write_bytes(b"existing file")
+                return target, None
+
+            with patch("smart_cleanup.segregation._available_destination", side_effect=conflict):
+                result = segregate_recommendations(root, (item,), {}, mode="move")
+
+            self.assertEqual(len(result.failed), 1)
+            self.assertTrue(photo.is_file())
+            self.assertEqual(target.read_bytes(), b"existing file")
+
+    def test_cancelling_a_paused_move_reports_completed_files(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            items = []
+            for name in ("first.png", "second.png"):
+                photo = root / name
+                Image.new("RGB", (20, 20)).save(photo)
+                items.append(recommendation(photo, root, "important"))
+            cancel = threading.Event()
+            pause = PauseController()
+
+            def progress(update):
+                if update.stage == "Organizing files" and update.completed == 1:
+                    pause.pause()
+                    cancel.set()
+
+            result = segregate_recommendations(
+                root, tuple(items), {}, mode="move", progress=progress,
+                cancel_event=cancel, pause_controller=pause,
+            )
+
+            self.assertTrue(result.cancelled)
+            self.assertEqual(len(result.completed), 1)
+            self.assertTrue(items[1].image.path.exists())
+
     def test_external_layout_rejects_destination_inside_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -143,6 +234,26 @@ class SegregationTests(unittest.TestCase):
                     layout="external",
                     destination_root=root / "organized",
                 )
+            self.assertFalse((root / "organized").exists())
+
+    def test_cancelled_external_copy_does_not_create_a_destination(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "source"
+            root.mkdir()
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20)).save(photo)
+            output = root.parent / "output"
+            cancel = threading.Event()
+            cancel.set()
+
+            result = segregate_recommendations(
+                root, (recommendation(photo, root, "important"),), {},
+                layout="external", destination_root=output, cancel_event=cancel,
+            )
+
+            self.assertTrue(result.cancelled)
+            self.assertFalse(output.exists())
+            self.assertTrue(photo.exists())
 
     def test_external_layout_can_namespace_queued_sources(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

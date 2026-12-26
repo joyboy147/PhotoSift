@@ -10,7 +10,7 @@ from smart_cleanup.buckets import BUCKET_NAMES as _BUCKET_NAMES, is_bucket_name
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.decisions import UserDecision
 from smart_cleanup.scanner import sha256_file
-from smart_cleanup.progress import PauseController, ProgressCallback, ProgressUpdate
+from smart_cleanup.progress import OperationCancelled, PauseController, ProgressCallback, ProgressUpdate
 
 
 SegregationMode = Literal["copy", "move"]
@@ -54,9 +54,9 @@ def bucket_for(
 def _available_destination(
     requested: Path, content_hash: str, mode: SegregationMode
 ) -> tuple[Path | None, str | None]:
-    if not requested.exists():
+    if not requested.exists() and not requested.is_symlink():
         return requested, None
-    if mode == "copy" and requested.is_file():
+    if mode == "copy" and not requested.is_symlink() and requested.is_file():
         try:
             if sha256_file(requested) == content_hash:
                 return None, "an identical copy already exists"
@@ -68,9 +68,9 @@ def _available_destination(
         candidate = requested.with_name(
             f"{requested.stem} ({index}){requested.suffix}"
         )
-        if not candidate.exists():
+        if not candidate.exists() and not candidate.is_symlink():
             return candidate, None
-        if mode == "copy" and candidate.is_file():
+        if mode == "copy" and not candidate.is_symlink() and candidate.is_file():
             try:
                 if sha256_file(candidate) == content_hash:
                     return None, "an identical copy already exists"
@@ -97,19 +97,16 @@ def _copy_verified(source: Path, destination: Path, expected_hash: str) -> None:
         raise
 
 
-def _prepare_bucket_folder(folder: Path, root: Path) -> None:
-    """Create or safely reuse a real bucket directory inside the cleanup root."""
-    if folder.is_symlink():
-        raise ValueError(f"segregation folder is a symbolic link: {folder}")
-    if folder.exists() and not folder.is_dir():
-        raise ValueError(f"segregation folder name is used by a file: {folder}")
-    folder.mkdir(exist_ok=True)
-    try:
-        folder.resolve().relative_to(root)
-    except ValueError as error:
-        raise ValueError(
-            f"segregation folder is outside the cleanup folder: {folder}"
-        ) from error
+def _prepare_output_folder(folder: Path, root: Path) -> None:
+    """Create output directories without reusing a symlink at any level."""
+    current = root
+    for part in folder.relative_to(root).parts:
+        current /= part
+        if current.is_symlink():
+            raise ValueError(f"segregation folder is a symbolic link: {current}")
+        if current.exists() and not current.is_dir():
+            raise ValueError(f"segregation folder name is used by a file: {current}")
+        current.mkdir(exist_ok=True)
 
 
 def segregate_recommendations(
@@ -133,16 +130,15 @@ def segregate_recommendations(
     root = Path(cleanup_root).expanduser().resolve()
     if not root.is_dir():
         raise NotADirectoryError(f"cleanup folder does not exist: {root}")
-    destination: Path | None = None
+    external_root: Path | None = None
     if layout == "external":
         if destination_root is None:
             raise ValueError("a separate destination folder is required")
         raw_destination = Path(destination_root).expanduser()
         if raw_destination.is_symlink():
             raise ValueError("the separate destination cannot be a symbolic link")
-        raw_destination.mkdir(parents=True, exist_ok=True)
-        destination = raw_destination.resolve()
-        if destination == root or root in destination.parents:
+        external_root = raw_destination.resolve()
+        if external_root == root or root in external_root.parents:
             raise ValueError(
                 "the separate destination must not be inside the cleanup folder"
             )
@@ -192,11 +188,19 @@ def segregate_recommendations(
 
     for index, recommendation in enumerate(recommendations, 1):
         if pause_controller is not None:
-            pause_controller.wait_if_paused(cancel_event)
+            try:
+                pause_controller.wait_if_paused(cancel_event)
+            except OperationCancelled:
+                cancelled = True
+                break
         if cancel_event is not None and cancel_event.is_set():
             cancelled = True
             break
-        source = recommendation.image.path.resolve()
+        source = recommendation.image.path
+        if source.resolve() != source:
+            failed.append((source, "source location changed after analysis"))
+            report_item(index, recommendation)
+            continue
         try:
             relative = source.relative_to(root)
         except ValueError:
@@ -219,7 +223,7 @@ def segregate_recommendations(
             requested = bucket_folder / source.name
             folder_anchor = root
         else:
-            output_root = destination if layout == "external" else root
+            output_root = external_root if layout == "external" else root
             assert output_root is not None
             base_bucket_folder = output_root / bucket
             relative_output = (
@@ -237,10 +241,9 @@ def segregate_recommendations(
                 raise FileNotFoundError("source file no longer exists")
             if sha256_file(source) != recommendation.image.content_hash:
                 raise ValueError("source content changed after analysis")
-            _prepare_bucket_folder(base_bucket_folder, folder_anchor)
-            if bucket_folder != base_bucket_folder:
-                _prepare_bucket_folder(bucket_folder, folder_anchor)
-            requested.parent.mkdir(parents=True, exist_ok=True)
+            if layout == "external":
+                folder_anchor.mkdir(parents=True, exist_ok=True)
+            _prepare_output_folder(requested.parent, folder_anchor)
             destination, skip_reason = _available_destination(
                 requested, recommendation.image.content_hash, mode
             )
@@ -248,12 +251,17 @@ def segregate_recommendations(
                 skipped.append((source, skip_reason or "destination already exists"))
                 report_item(index, recommendation)
                 continue
-            if mode == "copy":
-                _copy_verified(source, destination, recommendation.image.content_hash)
-            else:
-                shutil.move(str(source), str(destination))
-                if sha256_file(destination) != recommendation.image.content_hash:
-                    raise ValueError("moved file failed content verification")
+            _copy_verified(source, destination, recommendation.image.content_hash)
+            if mode == "move":
+                try:
+                    if (
+                        source.resolve() != source
+                        or sha256_file(source) != recommendation.image.content_hash
+                    ):
+                        raise ValueError("source changed during the move")
+                    source.unlink()
+                except (OSError, ValueError) as error:
+                    raise ValueError(f"{error}. A verified copy remains at {destination}") from error
         except Exception as error:
             failed.append((source, str(error)))
         else:

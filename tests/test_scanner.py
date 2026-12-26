@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import threading
 import time
@@ -10,7 +11,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from smart_cleanup.duplicates import find_exact_duplicates
-from smart_cleanup.scanner import scan_folder
+from smart_cleanup.scanner import _candidate_files, scan_folder
 from smart_cleanup.progress import OperationCancelled
 
 
@@ -38,6 +39,27 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual(len(result.images), 2)
         self.assertEqual({item.image_format for item in result.images}, {"JPEG", "PNG"})
         self.assertEqual(result.failures, ())
+
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "Named pipes are unavailable")
+    def test_ignores_named_pipe_with_a_photo_extension(self) -> None:
+        photo = self._image("photo.png")
+        os.mkfifo(self.root / "pipe.png")
+        self.assertEqual(list(_candidate_files(self.root)), [photo])
+
+    def test_reports_unreadable_directory_and_keeps_other_results(self) -> None:
+        photo = self._image("photo.png")
+        blocked = self.root / "blocked"
+
+        def walk(root, *, onerror, followlinks):
+            yield str(root), [], [photo.name]
+            onerror(PermissionError(13, "Permission denied", str(blocked)))
+
+        with patch("smart_cleanup.scanner.os.walk", side_effect=walk):
+            result = scan_folder(self.root)
+
+        self.assertEqual([item.path for item in result.images], [photo])
+        self.assertEqual([item.path for item in result.failures], [blocked])
+        self.assertEqual(result.failures[0].reason, "Permission denied")
 
     def test_records_invalid_supported_file_as_failure(self) -> None:
         (self.root / "broken.jpg").write_bytes(b"not really a jpeg")

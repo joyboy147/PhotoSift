@@ -147,6 +147,7 @@ def folder_display_name(value: str) -> str:
 
 
 DUPLICATE_LINK_TAG = "duplicate_link"
+DECISION_LABELS = {"keep": "Keep", "review": "Send to Review", "delete": "Marked for removal"}
 
 
 def recommendation_values(item: ImageRecommendation) -> tuple[str, ...]:
@@ -782,7 +783,7 @@ class PhotoSiftApp:
         self._wrap_controls(options_row)
         self._scan_options_note = ttk.Label(
             self._scan_options,
-            text="Changed for all folders. Choose Analyze photos to apply.",
+            text="Choose Analyze photos to apply the new options. Existing results are from the previous scan.",
             style="Status.TLabel", justify="left",
         )
         self._wrap_to(self._scan_options_note, self._scan_options)
@@ -883,7 +884,7 @@ class PhotoSiftApp:
             "category", width=cw(23), minwidth=cw(23), stretch=False
         )
         self.cleanup_tree.column(
-            "decision", width=cw(14), minwidth=cw(14), stretch=False
+            "decision", width=cw(20), minwidth=cw(20), stretch=False
         )
         self.cleanup_tree.column(
             "visual_type", width=cw(19), minwidth=cw(15), stretch=False
@@ -1057,8 +1058,8 @@ class PhotoSiftApp:
         ttk.Label(
             tab,
             text=(
-                "Create safe, review, and delete folders from your Important, Review, "
-                "and Delete choices. Existing files are never overwritten."
+                "Preview where PhotoSift will sort each group of photos. You can also review "
+                "the files you marked for the Recycle Bin."
             ),
             style="Status.TLabel",
         ).pack(fill="x", anchor="w", pady=(2, 18))
@@ -1086,7 +1087,8 @@ class PhotoSiftApp:
         ttk.Label(
             danger,
             text=(
-                "Only photos you marked for removal are considered. PhotoSift performs a fresh "
+                "Mark photos for removal in Scan and review to enable this action. "
+                "PhotoSift performs a fresh "
                 "safety audit and shows a plan before anything goes to the Recycle Bin."
             ),
             wraplength=820,
@@ -1096,7 +1098,7 @@ class PhotoSiftApp:
         self.deletion_source = ttk.Combobox(danger, state="readonly", values=())
         self.deletion_source.pack(fill="x", pady=(4, 0))
         self.plan_button = ttk.Button(
-            danger, text="Review Recycle Bin plan...", command=self._start_deletion_plan
+            danger, text="Review marked files...", command=self._start_deletion_plan
         )
         self.plan_button.pack(anchor="w", pady=(12, 0))
 
@@ -1216,6 +1218,8 @@ class PhotoSiftApp:
             self.enroll_button.focus_set()
 
     def _choose_cleanup(self) -> None:
+        if self._busy:
+            return
         selected = choose_folder(
             title="Choose photo folder to review",
             initialdir=self.cleanup_var.get().strip() or None,
@@ -1303,6 +1307,8 @@ class PhotoSiftApp:
         self.cleanup_var.set(str(folder))
 
     def _remove_cleanup_folders(self) -> None:
+        if self._busy:
+            return
         selected = set(int(index) for index in self.cleanup_queue_list.curselection())
         if not selected:
             return
@@ -1318,7 +1324,16 @@ class PhotoSiftApp:
         ]
         self._completed_cleanup_folders.difference_update(removed)
         self._refresh_cleanup_queue()
-
+        if any(item.image.root.resolve() in removed for item in self._recommendations.values()):
+            self._recommendations = {
+                key: item for key, item in self._recommendations.items()
+                if item.image.root.resolve() not in removed
+            }
+            self._decisions = {
+                path: decision for path, decision in self._decisions.items()
+                if str(path) in self._recommendations
+            }
+            self._update_completed_results(organize=bool(self.deletion_source.cget("values")))
 
     def _open_selected_folder(self, variable: tk.StringVar, label: str) -> None:
         value = variable.get().strip()
@@ -1788,9 +1803,6 @@ class PhotoSiftApp:
         self._recommendations = {
             str(item.image.path): item for item in recommendations
         }
-        sources = tuple(sorted({str(item.image.root.resolve()) for item in recommendations}))
-        self.deletion_source.configure(values=sources)
-        self.deletion_source.set(sources[0] if len(sources) == 1 else "")
         self._completed_cleanup_folders.update(
             summary.result.root.resolve() for summary in summaries
         )
@@ -1798,6 +1810,30 @@ class PhotoSiftApp:
         self._decisions = DecisionStore(self.database_var.get().strip()).load(
             item.image for item in recommendations
         )
+        self._update_completed_results()
+        failures = tuple(failure for summary in summaries for failure in summary.result.failures)
+        if failures:
+            examples = "\n".join(
+                f"{failure.path.name}: {failure.reason}" for failure in failures[:4]
+            )
+            messagebox.showwarning(
+                "Some files or folders could not be read",
+                f"PhotoSift found {len(failures):,} read errors. "
+                f"The results include {len(recommendations):,} readable photos.\n\n{examples}",
+                parent=self.root,
+            )
+        elif not recommendations:
+            messagebox.showinfo(
+                "Scan complete",
+                "No supported photos were found. Choose another folder or scan again.",
+                parent=self.root,
+            )
+
+    def _update_completed_results(self, *, organize: bool = True) -> None:
+        recommendations = tuple(self._recommendations.values())
+        sources = tuple(sorted({str(item.image.root.resolve()) for item in recommendations}))
+        self.deletion_source.configure(values=sources if organize else ())
+        self.deletion_source.set(sources[0] if organize and len(sources) == 1 else "")
         important = sum(item.category == "important" for item in recommendations)
         review = sum(item.category == "review" for item in recommendations)
         deletion = sum(
@@ -1810,7 +1846,7 @@ class PhotoSiftApp:
         )
         self._set_result_counts(important, review, deletion)
         self._cleanup_base_status = (
-            f"{len(recommendations):,} photos scanned across {len(summaries)} folder(s)"
+            f"{len(recommendations):,} photos across {len(sources)} folders"
             f"  |  {format_bytes(deletion_bytes)} suggested for removal"
         )
         self.cleanup_status_var.set(self._cleanup_base_status)
@@ -1925,7 +1961,7 @@ class PhotoSiftApp:
             if item is None:
                 continue
             decision = self._decisions.get(item.image.path)
-            detail = f"Marked {decision}" if decision else recommendation_values(item)[0]
+            detail = DECISION_LABELS[decision] if decision else recommendation_values(item)[0]
             marker = "Selected | " if item_id in selected else ""
             name = item.image.path.name
             short_name = name if len(name) <= 25 else f"{name[:15]}...{name[-7:]}"
@@ -1993,7 +2029,7 @@ class PhotoSiftApp:
                 "",
                 "end",
                 iid=path,
-                values=(values[0], decision.title(), *values[1:]),
+                values=(values[0], DECISION_LABELS.get(decision, ""), *values[1:]),
                 tags=self._recommendation_tags(item),
             )
 
@@ -2245,6 +2281,15 @@ class PhotoSiftApp:
                     parent=dialog,
                 )
                 return
+            if layout == "external":
+                target = Path(destination).resolve()
+                if any(target == root or root in target.parents for root in roots):
+                    messagebox.showwarning(
+                        "Choose a separate destination",
+                        "The destination must be outside all folders in this sorting plan.",
+                        parent=dialog,
+                    )
+                    return
             visual_subfolders = visual_subfolders_var.get()
             if mode == "move":
                 unreviewed = sum(item.image.path not in decisions for item in recommendations)
@@ -2321,6 +2366,9 @@ class PhotoSiftApp:
 
         submit = ttk.Button(buttons, text="Copy files", command=begin)
         submit.pack(side="right", padx=8)
+        photo_count = len(recommendations)
+        copy_label = f"Copy {photo_count:,} {'photo' if photo_count == 1 else 'photos'}"
+
         def update_plan(*_args: object) -> None:
             external = layout_var.get() == "external"
             moving = mode_var.get() == "move"
@@ -2335,7 +2383,7 @@ class PhotoSiftApp:
                 if moving else "Originals stay in place, including files copied into the delete folder."
             ))
             submit.configure(
-                text="Review move..." if moving else f"Copy {len(recommendations):,} photos",
+                text="Review move..." if moving else copy_label,
                 state="disabled" if external and not destination else "normal",
             )
 
@@ -2523,7 +2571,7 @@ class PhotoSiftApp:
         self._cleanup_detail_text = (
             f"Recommendation: {recommendation_values(item)[0]}\n"
             f"Visual type: {item.visual_type.replace('_', ' ').title()}\n"
-            f"Your decision: {decision.title()}\n"
+            f"Your decision: {DECISION_LABELS.get(decision, 'None')}\n"
             f"Sorted folder: {bucket_for(item, self._decisions.get(item.image.path))}\n"
             f"Size: {format_bytes(item.image.size_bytes)}\n"
             f"Detected faces: {item.face_count}\n"
@@ -2707,6 +2755,8 @@ class PhotoSiftApp:
         for button in (
             self.enroll_button,
             self.cleanup_button,
+            self.add_cleanup_button,
+            self.remove_cleanup_button,
             *self._scan_rule_buttons,
             self.protect_button,
             self.merge_button,
@@ -2726,6 +2776,8 @@ class PhotoSiftApp:
     def _update_result_actions(self) -> None:
         ready = bool(self.deletion_source.cget("values")) and not self._busy
         self.organize_results_button.configure(state="normal" if ready else "disabled")
+        has_marks = any(decision == "delete" for decision in self._decisions.values())
+        self.plan_button.configure(state="normal" if ready and has_marks else "disabled")
         self.notebook.tab(2, state="normal" if self.deletion_source.cget("values") else "disabled")
 
     @staticmethod
