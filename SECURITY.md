@@ -6,7 +6,8 @@ PhotoSift is designed for local processing. Images, face embeddings,
 text-layout results, metadata, decisions, and audit records remain on the user's
 computer. The application does not require an API key or cloud service.
 
-Local analysis state is stored in the user-selected SQLite database. Deleting
+Local analysis state is stored in a SQLite database. The desktop app shows its
+path under **Settings → Show advanced settings**. Deleting
 that database removes the application's cached embeddings and decisions; it
 does not delete source images.
 

@@ -8,7 +8,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 from collections.abc import Callable
 from pathlib import Path
-from tkinter import filedialog, messagebox, simpledialog, ttk
+from tkinter import messagebox, simpledialog, ttk
 from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
@@ -98,6 +98,25 @@ class ToolTip:
         if self.window is not None:
             self.window.destroy()
             self.window = None
+
+
+def _text_toggle(
+    parent: tk.Misc,
+    variable: tk.BooleanVar,
+    enable_label: str,
+    disable_label: str,
+    on_change: Callable[[], None] | None = None,
+) -> ttk.Button:
+    def toggle() -> None:
+        variable.set(not variable.get())
+        button.configure(text=disable_label if variable.get() else enable_label)
+        if on_change is not None:
+            on_change()
+
+    button = ttk.Button(
+        parent, text=disable_label if variable.get() else enable_label, command=toggle
+    )
+    return button
 
 
 def adaptive_window_size(screen_width: int, screen_height: int) -> tuple[int, int]:
@@ -664,7 +683,7 @@ class PhotoSiftApp:
         ).pack(anchor="w")
         ttk.Label(
             tab,
-            text="Add folders to scan, then check the results below.",
+            text="Add folders to scan. You can review available results while analysis runs.",
             style="Status.TLabel",
         ).pack(fill="x", anchor="w", pady=(2, 10))
         controls = ttk.Frame(tab)
@@ -813,9 +832,8 @@ class PhotoSiftApp:
             else:
                 body.forget(preview_frame)
 
-        ttk.Checkbutton(
-            filter_row, text="Show preview", variable=preview_visible,
-            command=toggle_preview,
+        _text_toggle(
+            filter_row, preview_visible, "Show preview", "Hide preview", toggle_preview,
         ).pack(side="left")
 
         columns = (
@@ -944,9 +962,9 @@ class PhotoSiftApp:
         ttk.Button(
             selection_row, text="Select all visible", command=self._select_visible_batch
         ).pack(side="left")
-        ttk.Checkbutton(
-            selection_row, text="Needs a decision", variable=self.unmarked_only_var,
-            command=self._render_cleanup,
+        _text_toggle(
+            selection_row, self.unmarked_only_var,
+            "Show only undecided", "Include decided photos", self._render_cleanup,
         ).pack(side="left", padx=(8, 0))
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
@@ -1036,9 +1054,9 @@ class PhotoSiftApp:
             else:
                 technical.pack_forget()
 
-        ttk.Checkbutton(
-            frame, text="Show advanced settings", variable=advanced_visible,
-            command=toggle_technical_settings,
+        _text_toggle(
+            frame, advanced_visible, "Show advanced settings", "Hide advanced settings",
+            toggle_technical_settings,
         ).pack(anchor="w", pady=(6, 0))
 
         performance = ttk.LabelFrame(technical, text="Performance", padding=10)
@@ -1068,12 +1086,11 @@ class PhotoSiftApp:
         ttk.Entry(data, textvariable=self.database_var, state="readonly").grid(
             row=0, column=1, sticky="ew", padx=10
         )
-        ttk.Button(data, text="Change...", command=self._choose_database).grid(row=0, column=2)
         ttk.Label(
             data,
             text="Stores protected faces and review decisions locally; it never contains image files.",
             style="Status.TLabel",
-        ).grid(row=1, column=0, columnspan=3, sticky="w", pady=(6, 0))
+        ).grid(row=1, column=0, columnspan=2, sticky="w", pady=(6, 0))
         data.columnconfigure(1, weight=1)
 
         advanced = ttk.LabelFrame(technical, text="Advanced face detection", padding=10)
@@ -1099,16 +1116,6 @@ class PhotoSiftApp:
         width = tab.winfo_width()
         if width > 1:
             body.sashpos(0, round(width * 0.68))
-
-    def _choose_database(self) -> None:
-        selected = filedialog.asksaveasfilename(
-            title="Select local analysis database",
-            defaultextension=".sqlite3",
-            filetypes=(("SQLite database", "*.sqlite3"), ("All files", "*.*")),
-        )
-        if selected:
-            self.database_var.set(selected)
-            self._refresh_clusters()
 
     def _choose_reference(self) -> None:
         selected = choose_folder(
@@ -1879,9 +1886,9 @@ class PhotoSiftApp:
             else:
                 advanced.pack_forget()
 
-        ttk.Checkbutton(
-            frame, text="Advanced options", variable=show_advanced,
-            command=toggle_advanced,
+        _text_toggle(
+            frame, show_advanced, "Show advanced options", "Hide advanced options",
+            toggle_advanced,
         ).pack(anchor="w", pady=(8, 0))
         if not multiple_sources:
             for label, layout in (
@@ -1908,13 +1915,9 @@ class PhotoSiftApp:
         ).pack(anchor="w", pady=(6, 0))
 
         visual_subfolders_var = tk.BooleanVar(value=False)
-        ttk.Checkbutton(
-            advanced,
-            text=(
-                "Create Photo-like, Document-like, Forwarded graphics, and "
-                "Uncertain subfolders"
-            ),
-            variable=visual_subfolders_var,
+        _text_toggle(
+            advanced, visual_subfolders_var,
+            "Add visual-type subfolders", "Remove visual-type subfolders",
         ).pack(anchor="w", pady=(14, 0))
 
         ttk.Button(buttons, text="Cancel", command=dialog.destroy).pack(side="right")

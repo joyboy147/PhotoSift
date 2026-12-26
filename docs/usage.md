@@ -26,8 +26,9 @@ Copying starts when you confirm it in **Organize**.
 ## Processing mode
 
 Standard packages run on CPU. For optional NVIDIA acceleration, see the [CUDA guide](optional-cuda.md). Use `uv run photosift doctor` to check which modes are available.
-Processing overrides, the local database location, and face detection thresholds
-are under **Settings → Show advanced settings**.
+**Settings → Show advanced settings** has processing overrides, face detection
+thresholds, and the read-only path to the local database. The CLI accepts a
+custom path via `--database`.
 
 ## Keyboard shortcuts
 
