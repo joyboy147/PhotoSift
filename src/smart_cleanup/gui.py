@@ -2356,6 +2356,13 @@ class PhotoSiftApp:
         item = canvas.create_window(0, 0, window=body, anchor="nw")
         canvas.bind("<Configure>", lambda event: canvas.itemconfigure(item, width=event.width))
         body.bind("<Configure>", lambda _: canvas.configure(scrollregion=canvas.bbox("all")))
+        body.bind(
+            "<<ThemeChanged>>",
+            lambda _: canvas.configure(
+                background=ttk.Style(parent).lookup("TFrame", "background") or "#f0f0f0"
+            ),
+            add="+",
+        )
         return body
 
     @staticmethod

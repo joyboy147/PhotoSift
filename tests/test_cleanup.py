@@ -41,6 +41,8 @@ class FakeContentEngine:
 
     def analyse(self, image_path: str | Path) -> ContentSignals:
         name = Path(image_path).stem
+        if name == "dark-card":
+            return ContentSignals(8, 0.29, 0.05, 0.99, False, True)
         if name == "ambiguous-card":
             return ContentSignals(6, 0.1, 0.8, 0.98, True, True)
         if "quote" in name:
@@ -71,6 +73,7 @@ class CleanupTests(unittest.TestCase):
                 (cleanup, "protected-document.png", "red"),
                 (cleanup, "face-document.png", "blue"),
                 (cleanup, "no-text.png", "green"),
+                (cleanup, "dark-card.png", (35, 35, 35)),
             ):
                 Image.new("RGB", (80, 80), color).save(folder / name)
             database = root / "state.sqlite3"
@@ -81,7 +84,10 @@ class CleanupTests(unittest.TestCase):
             for enabled in (False, True):
                 result = analyse_cleanup_folder(
                     cleanup, database, engine, content_engine=FakeContentEngine(),
-                    lighting_analyser=lambda _: LightingSignals(140, 0.0, 0.0),
+                    lighting_analyser=lambda path: (
+                        LightingSignals(35, 0.84, 0.005)
+                        if path.stem == "dark-card" else LightingSignals(140, 0.0, 0.0)
+                    ),
                     policy=CleanupPolicy(text_cleanup=enabled),
                 )
                 self.assertEqual(
@@ -91,6 +97,7 @@ class CleanupTests(unittest.TestCase):
                         "protected-document.png": "important",
                         "face-document.png": "review",
                         "no-text.png": "review",
+                        "dark-card.png": "suggested_for_deletion" if enabled else "review",
                     },
                 )
 
