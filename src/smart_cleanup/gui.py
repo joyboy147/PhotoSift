@@ -449,7 +449,10 @@ class PhotoSiftApp:
             if ready else "Choose people to protect..."
         ))
         if ready:
-            self.continue_to_scan.pack(side="right")
+            if self.reference_name_label.winfo_manager():
+                self.continue_to_scan.pack(side="right", before=self.reference_name_label)
+            else:
+                self.continue_to_scan.pack(side="right")
         else:
             self.continue_to_scan.pack_forget()
         self.enroll_button.configure(
@@ -831,7 +834,7 @@ class PhotoSiftApp:
             for path, box in store.cluster_face_examples(attach)[:3]:
                 try:
                     crop = self._face_crop(path, box)
-                except (OSError, ValueError, tk.TclError):
+                except (OSError, ValueError, Image.DecompressionBombError, tk.TclError):
                     continue
                 photos.append(crop)
                 ttk.Label(body, image=crop).pack(anchor="w")
@@ -903,7 +906,7 @@ class PhotoSiftApp:
                     cell: dict[str, Any] = {"padding": 3}
                     try:
                         photo = self._face_crop(path, face)
-                    except (OSError, ValueError, tk.TclError):
+                    except (OSError, ValueError, Image.DecompressionBombError, tk.TclError):
                         # Say which photo is gone instead of leaving a blank row.
                         cell["text"] = f"Photo not found:\n{path.name}"
                     else:
@@ -916,16 +919,22 @@ class PhotoSiftApp:
                     card: ttk.LabelFrame = box,
                 ) -> None:
                     if not messagebox.askyesno(
-                        "Stop protecting", f"Stop protecting {shown}? No photos are deleted.",
+                        "Remove saved person", f"Remove {shown} from saved people for all sessions? No photos are deleted.",
                         parent=dialog, default="no",
                     ):
                         return
-                    store.remove_person(person_id)
+                    try:
+                        store.remove_person(person_id)
+                    except (OSError, sqlite3.Error) as error:
+                        messagebox.showerror("Could not remove person", str(error), parent=dialog)
+                        return
                     self._session_person_ids.discard(person_id)
-                    self._update_setup_navigation()
-                    # Remove just this card so the rest of the window stays still.
+                    if self._recommendations:
+                        self._scan_rules_changed()
                     card.destroy()
                     self._refresh_clusters()
+                    if not store.list_protected_people():
+                        refresh_people()
 
                 if only is None and attach is None:
                     def rename(person_id=person.person_id, old_label=person.label) -> None:
@@ -1014,7 +1023,7 @@ class PhotoSiftApp:
                 for path, face in store.person_face_examples(person_id, limit=3):
                     try:
                         crop = self._face_crop(path, face)
-                    except (OSError, ValueError, tk.TclError):
+                    except (OSError, ValueError, Image.DecompressionBombError, tk.TclError):
                         continue
                     images.append(crop)
                     ttk.Label(preview, image=crop).pack(side="left", padx=2)
@@ -1095,10 +1104,19 @@ class PhotoSiftApp:
         controls = ttk.Frame(tab)
         controls.pack(fill="x")
 
-        def fit_scan_header(event: tk.Event) -> None:
-            if not controls.winfo_manager():
-                return
-            if event.height < 540:
+        def fit_scan_header(_event: tk.Event | None = None) -> None:
+            compact = tab.winfo_height() < 540
+            # Keep folder selection visible whenever Remove is available.
+            if self._cleanup_folders:
+                rows = 1 if compact else min(3, len(self._cleanup_folders))
+                self.cleanup_queue_list.configure(height=rows)
+                if compact and self._scan_progress_slot.winfo_manager():
+                    self.cleanup_queue_list.grid_remove()
+                    self._scan_options.grid_remove()
+                else:
+                    self.cleanup_queue_list.grid()
+                    self._scan_options.grid()
+            if compact or self._gallery_visible.get():
                 intro.pack_forget()
                 summary_row.pack_forget()
             else:
@@ -1107,6 +1125,7 @@ class PhotoSiftApp:
                 if not summary_row.winfo_manager():
                     summary_row.pack(before=categories, fill="x", pady=(8, 6))
 
+        self._fit_scan_header = fit_scan_header
         tab.bind("<Configure>", fit_scan_header, add="+")
         toolbar = ttk.Frame(controls)
         toolbar.grid(row=0, column=0, sticky="ew")
@@ -1173,7 +1192,6 @@ class PhotoSiftApp:
         controls.columnconfigure(0, weight=1)
 
         self._scan_controls = controls
-        self._scan_intro = intro
         self._scan_progress_slot = ttk.Frame(tab)
         self._scan_results = ttk.Frame(tab)
         summary_row = ttk.Frame(self._scan_results)
@@ -1499,45 +1517,29 @@ class PhotoSiftApp:
         ttk.Label(
             tab, text="Organize reviewed photos", font=("TkDefaultFont", 14, "bold")
         ).pack(anchor="w")
-        ttk.Label(
-            tab,
-            text=(
-                "Preview where PhotoSift will sort each group of photos. You can also review "
-                "the files you marked for the Recycle Bin."
-            ),
-            style="Status.TLabel",
-        ).pack(fill="x", anchor="w", pady=(2, 18))
-
-        organize = ttk.LabelFrame(tab, text="Sort into folders", padding=14)
-        organize.pack(fill="x")
-        ttk.Label(
-            organize,
-            text=(
-                "Copying is recommended because the original files stay where they are. "
-                "You can choose Copy or Move and preview the folder layout in the next dialog."
-            ),
-            wraplength=820,
+        organize = ttk.LabelFrame(tab, text="Sort into folders", padding=10)
+        organize.pack(fill="x", pady=(8, 0))
+        hint = ttk.Label(
+            organize, text="Preview the folder layout before copying or moving photos. Copy keeps the originals in place.",
             justify="left",
-        ).pack(anchor="w", fill="x")
+        )
+        hint.pack(anchor="w", fill="x")
+        self._wrap_to(hint, organize)
         self.segregate_button = ttk.Button(
             organize,
             text="Preview sorting plan...",
             command=self._show_segregation_dialog,
         )
-        self.segregate_button.pack(anchor="w", pady=(12, 0))
+        self.segregate_button.pack(anchor="w", pady=(8, 0))
 
-        danger = ttk.LabelFrame(tab, text="Delete reviewed files", padding=14)
-        danger.pack(fill="x", pady=(18, 0))
-        ttk.Label(
-            danger,
-            text=(
-                "Mark photos for removal in Scan and review to enable this action. "
-                "PhotoSift performs a fresh "
-                "safety audit and shows a plan before anything goes to the Recycle Bin."
-            ),
-            wraplength=820,
+        danger = ttk.LabelFrame(tab, text="Delete reviewed files", padding=10)
+        danger.pack(fill="x", pady=(8, 0))
+        hint = ttk.Label(
+            danger, text="Mark photos for removal in Scan and review. Check the safety report before sending files to the Recycle Bin.",
             justify="left",
-        ).pack(anchor="w", fill="x")
+        )
+        hint.pack(anchor="w", fill="x")
+        self._wrap_to(hint, danger)
         ttk.Label(danger, text="Source folder").pack(anchor="w", pady=(8, 0))
         self.deletion_source = ttk.Combobox(danger, state="readonly", values=())
         self.deletion_source.pack(fill="x", pady=(4, 0))
@@ -1547,7 +1549,7 @@ class PhotoSiftApp:
         self.plan_button = ttk.Button(
             danger, text="Review marked files...", command=self._start_deletion_plan
         )
-        self.plan_button.pack(anchor="w", pady=(12, 0))
+        self.plan_button.pack(anchor="w", pady=(8, 0))
 
     def _show_settings(self) -> None:
         dialog = tk.Toplevel(self.root)
@@ -1668,8 +1670,8 @@ class PhotoSiftApp:
         if selected:
             self.reference_var.set(selected)
             self.reference_name_var.set(folder_display_name(selected))
+            self.enroll_button.pack(side="left", padx=(8, 0))
             self.reference_name_label.pack(side="left", padx=10)
-            self.enroll_button.pack(side="left")
             self.cluster_status_var.set("Choose Find people to look for faces in this folder.")
             self._update_setup_navigation()
             self.enroll_button.focus_set()
@@ -1703,18 +1705,15 @@ class PhotoSiftApp:
         self._scan_options_note.pack(fill="x", pady=(4, 0))
 
     def _update_folder_controls(self) -> None:
-        widgets = (self.cleanup_queue_list, self._scan_options)
         if self._cleanup_folders:
             self.remove_cleanup_button.pack(side="left", padx=(6, 0))
             self.cleanup_button.pack(side="right")
-            self.cleanup_queue_list.configure(height=min(3, len(self._cleanup_folders)))
-            for widget in widgets:
-                widget.grid()
+            self._fit_scan_header()
         else:
             self.remove_cleanup_button.pack_forget()
             self.cleanup_button.pack_forget()
-            for widget in widgets:
-                widget.grid_remove()
+            self.cleanup_queue_list.grid_remove()
+            self._scan_options.grid_remove()
 
     def _scan_folder_label(self, folder: Path) -> str:
         name = folder.name or folder.anchor
@@ -2118,7 +2117,7 @@ class PhotoSiftApp:
         for index, (path, face) in enumerate(examples):
             try:
                 photo = self._face_crop(path, face)
-            except (OSError, ValueError, tk.TclError):
+            except (OSError, ValueError, Image.DecompressionBombError, tk.TclError):
                 continue
             self._cluster_preview_photos.append(photo)
             ttk.Label(self.cluster_examples, image=photo).grid(
@@ -2139,7 +2138,7 @@ class PhotoSiftApp:
                 enlarge=True,
             )
             self.cluster_preview.configure(image=self._cluster_original_photo, text="")
-        except (OSError, ValueError, tk.TclError):
+        except (OSError, ValueError, Image.DecompressionBombError, tk.TclError):
             self.cluster_preview.configure(image="", text="Original photo unavailable.")
 
     def _update_people_actions(self) -> None:
@@ -2434,11 +2433,11 @@ class PhotoSiftApp:
             self.cleanup_tree.focus_set()
         # Photo view gives the folder and scan setup area to the pictures.
         if visible:
-            self._scan_intro.pack_forget()
             self._scan_controls.pack_forget()
         else:
-            self._scan_controls.pack(before=self._scan_results, fill="x")
-            self._scan_intro.pack(before=self._scan_controls, fill="x", anchor="w", pady=(2, 10))
+            before = self._scan_progress_slot if self._scan_progress_slot.winfo_manager() else self._scan_results
+            self._scan_controls.pack(before=before, fill="x")
+        self._fit_scan_header()
         self._gallery_toggle.configure(text="Show list" if visible else "Show photos")
 
     def _turn_gallery_page(self, offset: int) -> None:
@@ -2500,7 +2499,7 @@ class PhotoSiftApp:
                 photo = self._thumbnail(item.image.path, self._gallery_tile_size)
                 self._gallery_images.append(photo)
                 button.configure(image=photo)
-            except (OSError, ValueError, tk.TclError):
+            except (OSError, ValueError, Image.DecompressionBombError, tk.TclError):
                 pass
             button.grid(row=index // 2, column=index % 2, sticky="nsew", padx=3, pady=3)
             self._gallery_buttons[item_id] = button
@@ -2712,8 +2711,7 @@ class PhotoSiftApp:
             return
         self._decisions.update({item.image.path: decision for item in selected})
         self._restored.difference_update(item.image.path for item in selected)
-        self._render_cleanup()
-        self._update_decision_summary()
+        self._refresh_decisions(selected)
 
     def _clear_cleanup_decision(self) -> None:
         selected = [item for item in self._selected_recommendations() if item.image.path in self._decisions]
@@ -2730,7 +2728,26 @@ class PhotoSiftApp:
             return
         for item in selected:
             self._decisions.pop(item.image.path, None)
-        self._render_cleanup()
+            self._restored.discard(item.image.path)
+        self._refresh_decisions(selected)
+
+    def _refresh_decisions(self, selected: list[ImageRecommendation]) -> None:
+        # The undecided filter changes membership. Other filters depend only on
+        # the analysis, so keep the existing rows, focus and scroll position.
+        if self.unmarked_only_var.get():
+            self._render_cleanup()
+        else:
+            for item in selected:
+                path = item.image.path
+                iid = str(path)
+                if not self.cleanup_tree.exists(iid):
+                    continue
+                decision = self._decisions.get(path)
+                self.cleanup_tree.set(iid, "decision", DECISION_LABELS[decision] if decision else "")
+                self.cleanup_tree.item(iid, tags=self._recommendation_tags(item))
+            self._highlight_duplicate_links()
+            self._update_gallery_selection()
+            self._show_cleanup_preview()
         self._update_decision_summary()
 
     def _restore_saved_decisions(self) -> None:
@@ -3616,6 +3633,7 @@ class PhotoSiftApp:
             self.add_cleanup_button,
             self.remove_cleanup_button,
             *self._scan_rule_buttons,
+            self._restore_decisions_button,
             self.protect_button,
             self.merge_button,
             self.ignore_button,
@@ -3671,6 +3689,7 @@ class PhotoSiftApp:
     ) -> None:
         if inline:
             self._scan_progress_slot.pack(after=self._scan_controls, fill="x")
+            self._fit_scan_header()
             frame = ttk.Frame(self._scan_progress_slot, padding=(0, 5))
             frame.pack(fill="x")
             dialog = frame
@@ -3770,6 +3789,7 @@ class PhotoSiftApp:
         if self._progress_dialog is not None:
             self._progress_dialog.destroy()
         self._scan_progress_slot.pack_forget()
+        self._fit_scan_header()
         self._progress_dialog = None
         self._progress_bar = None
         self._progress_cancel_button = None
@@ -3889,6 +3909,13 @@ class PhotoSiftApp:
         threading.Thread(target=worker, daemon=True).start()
 
     def _poll_workers(self) -> None:
+        # Even a failed progress display must leave a listener for completion.
+        try:
+            self._drain_worker_updates()
+        finally:
+            self.root.after(100, self._poll_workers)
+
+    def _drain_worker_updates(self) -> None:
         latest_progress = None
         try:
             for _ in range(256):
@@ -3938,8 +3965,6 @@ class PhotoSiftApp:
                     messagebox.showerror("Could not display result", str(error))
         except queue.Empty:
             pass
-        finally:
-            self.root.after(100, self._poll_workers)
 
 
 def main() -> int:

@@ -21,6 +21,27 @@ from smart_cleanup.progress import OperationCancelled, PauseController
 
 
 class GuiHelperTests(unittest.TestCase):
+    def test_worker_poll_survives_progress_display_error(self) -> None:
+        app = Mock()
+        app._drain_worker_updates.side_effect = RuntimeError("progress display failed")
+        with self.assertRaisesRegex(RuntimeError, "progress display"):
+            PhotoSiftApp._poll_workers(app)
+        app.root.after.assert_called_once_with(100, app._poll_workers)
+
+    def test_decision_updates_only_selected_rows_unless_filter_changes(self) -> None:
+        app = Mock()
+        item = SimpleNamespace(image=SimpleNamespace(path=Path("photo.jpg")))
+        app._decisions = {item.image.path: "keep"}
+        app.unmarked_only_var.get.return_value = False
+        PhotoSiftApp._refresh_decisions(app, [item])
+        app.cleanup_tree.set.assert_called_once_with("photo.jpg", "decision", "Keep")
+        app._render_cleanup.assert_not_called()
+        app._show_cleanup_preview.assert_called_once()
+
+        app.unmarked_only_var.get.return_value = True
+        PhotoSiftApp._refresh_decisions(app, [item])
+        app._render_cleanup.assert_called_once()
+
     def test_empty_folder_list_does_not_scan_a_stale_selection(self) -> None:
         app = Mock()
         app._cleanup_folders = []

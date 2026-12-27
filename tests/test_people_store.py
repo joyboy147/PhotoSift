@@ -75,6 +75,23 @@ class PeopleStoreTests(unittest.TestCase):
             self.assertEqual(len(store.list_protected_people()), 1)
             self.assertEqual(store.list_protected_people()[0].example_count, 2)
 
+    def test_ignoring_later_group_preserves_shared_reference(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            db = root / "state.sqlite3"
+            store = PeopleStore(db)
+            Image.new("RGB", (32, 32), "red").save(root / "one.jpg")
+            first = enroll_reference_folder(root, db, FakeEngine()).enrollment_run_id
+            person = store.protect_clusters(["person-001"], run_id=first)
+            Image.new("RGB", (34, 34), "red").save(root / "one-new.jpg")
+            later = enroll_reference_folder(root, db, FakeEngine()).enrollment_run_id
+            store.protect_clusters(["person-001"], run_id=later, person_id=person)
+            store.ignore_clusters(["person-001"], run_id=later)
+
+            self.assertEqual(store.list_clusters(first)[0].person_id, person)
+            self.assertEqual(store.list_protected_people()[0].example_count, 1)
+            self.assertEqual(store.list_clusters(later)[0].decision, "ignored")
+
     def test_protect_merge_and_ignore_clusters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

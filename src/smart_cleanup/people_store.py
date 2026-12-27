@@ -171,6 +171,30 @@ class PeopleStore:
         )
         return dict(rows)
 
+    @staticmethod
+    def _unlink_cluster_examples(connection, person_id, model_key, run_id, cluster_id) -> None:
+        # A face can be shared by several enrolments but is stored only once.
+        connection.execute(
+            """
+            DELETE FROM protected_face_examples AS e
+            WHERE person_id = ? AND model_key = ?
+              AND (content_hash, face_index) IN (
+                SELECT content_hash, face_index FROM enrollment_cluster_members
+                WHERE run_id = ? AND cluster_id = ?
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM cluster_decisions AS d
+                JOIN enrollment_runs AS r ON r.id = d.run_id
+                JOIN enrollment_cluster_members AS m
+                  ON m.run_id = d.run_id AND m.cluster_id = d.cluster_id
+                WHERE d.person_id = e.person_id AND r.model_key = e.model_key
+                  AND m.content_hash = e.content_hash AND m.face_index = e.face_index
+                  AND (d.run_id, d.cluster_id) != (?, ?)
+              )
+            """,
+            (person_id, model_key, run_id, cluster_id, run_id, cluster_id),
+        )
+
     def protect_clusters(
         self,
         cluster_ids: Sequence[str],
@@ -231,17 +255,8 @@ class PeopleStore:
                     (selected_run, cluster_id),
                 ).fetchone()
                 if previous is not None and previous[0] is not None and previous[0] != person_id:
-                    connection.execute(
-                        """
-                        DELETE FROM protected_face_examples
-                        WHERE person_id = ? AND model_key = ?
-                          AND (content_hash, face_index) IN (
-                            SELECT content_hash, face_index
-                            FROM enrollment_cluster_members
-                            WHERE run_id = ? AND cluster_id = ?
-                        )
-                        """,
-                        (int(previous[0]), model_key, selected_run, cluster_id),
+                    self._unlink_cluster_examples(
+                        connection, int(previous[0]), model_key, selected_run, cluster_id,
                     )
                 connection.execute(
                     """
@@ -310,17 +325,8 @@ class PeopleStore:
                     (selected_run, cluster_id),
                 ).fetchone()
                 if previous is not None and previous[0] is not None:
-                    connection.execute(
-                        """
-                        DELETE FROM protected_face_examples
-                        WHERE person_id = ? AND model_key = ?
-                          AND (content_hash, face_index) IN (
-                            SELECT content_hash, face_index
-                            FROM enrollment_cluster_members
-                            WHERE run_id = ? AND cluster_id = ?
-                        )
-                        """,
-                        (int(previous[0]), model_key, selected_run, cluster_id),
+                    self._unlink_cluster_examples(
+                        connection, int(previous[0]), model_key, selected_run, cluster_id,
                     )
                 connection.execute(
                     """
