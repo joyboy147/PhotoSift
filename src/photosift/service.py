@@ -3,10 +3,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from smart_cleanup.database import ScanDatabase
-from smart_cleanup.duplicates import find_exact_duplicates
-from smart_cleanup.models import DuplicateGroup, FolderRole, ScanResult
-from smart_cleanup.scanner import scan_folder
+from photosift.database import ScanDatabase
+from photosift.duplicates import find_exact_duplicates
+from photosift.models import DuplicateGroup, FolderRole, ScanResult
+from photosift.scanner import scan_folder
 
 
 @dataclass(frozen=True, slots=True)

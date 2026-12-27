@@ -10,7 +10,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.benchmark import benchmark_scan
+from photosift.benchmark import benchmark_scan
 
 
 def main() -> int:

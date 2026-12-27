@@ -6,11 +6,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
 
-from smart_cleanup.buckets import BUCKET_MARKER, BUCKET_NAMES as _BUCKET_NAMES, is_generated_bucket
-from smart_cleanup.cleanup import ImageRecommendation
-from smart_cleanup.decisions import UserDecision
-from smart_cleanup.scanner import sha256_file
-from smart_cleanup.progress import OperationCancelled, PauseController, ProgressCallback, ProgressUpdate
+from photosift.buckets import BUCKET_MARKER, BUCKET_NAMES as _BUCKET_NAMES, is_generated_bucket
+from photosift.cleanup import ImageRecommendation
+from photosift.decisions import UserDecision
+from photosift.scanner import sha256_file
+from photosift.progress import OperationCancelled, PauseController, ProgressCallback, ProgressUpdate
 
 
 SegregationMode = Literal["copy", "move"]

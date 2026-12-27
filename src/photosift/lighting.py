@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from smart_cleanup.image_io import decode_opencv_image
+from photosift.image_io import decode_opencv_image
 
 
 # Luma values are 0-255 and are measured on a copy no larger than SAMPLE_EDGE.

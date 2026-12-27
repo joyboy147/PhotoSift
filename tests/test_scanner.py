@@ -11,11 +11,11 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from smart_cleanup.buckets import BUCKET_MARKER
-from smart_cleanup.buckets import BUCKET_MARKER, is_generated_bucket
-from smart_cleanup.duplicates import find_exact_duplicates
-from smart_cleanup.scanner import _candidate_files, require_unchanged_image, scan_folder
-from smart_cleanup.progress import OperationCancelled
+from photosift.buckets import BUCKET_MARKER
+from photosift.buckets import BUCKET_MARKER, is_generated_bucket
+from photosift.duplicates import find_exact_duplicates
+from photosift.scanner import _candidate_files, require_unchanged_image, scan_folder
+from photosift.progress import OperationCancelled
 
 
 class ScannerTests(unittest.TestCase):
@@ -71,7 +71,7 @@ class ScannerTests(unittest.TestCase):
             yield str(root), [], [photo.name]
             onerror(PermissionError(13, "Permission denied", str(blocked)))
 
-        with patch("smart_cleanup.scanner.os.walk", side_effect=walk):
+        with patch("photosift.scanner.os.walk", side_effect=walk):
             result = scan_folder(self.root)
 
         self.assertEqual([item.path for item in result.images], [photo])
@@ -159,7 +159,7 @@ class ScannerTests(unittest.TestCase):
     def test_parallel_scan_is_bounded_and_streams_before_total_is_known(self) -> None:
         for index in range(8):
             self._image(f"image-{index}.png", color="blue")
-        from smart_cleanup import scanner
+        from photosift import scanner
 
         original = scanner.inspect_image
         lock = threading.Lock()
@@ -179,7 +179,7 @@ class ScannerTests(unittest.TestCase):
                     active -= 1
 
         updates = []
-        with patch("smart_cleanup.scanner.inspect_image", side_effect=tracked):
+        with patch("photosift.scanner.inspect_image", side_effect=tracked):
             result = scan_folder(
                 self.root,
                 workers=2,

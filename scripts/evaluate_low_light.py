@@ -13,10 +13,10 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from smart_cleanup.faces import OpenCvFaceEngine
-from smart_cleanup.image_io import decode_opencv_image
-from smart_cleanup.lighting import measure_lighting
-from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+from photosift.faces import OpenCvFaceEngine
+from photosift.image_io import decode_opencv_image
+from photosift.lighting import measure_lighting
+from photosift.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 
 
 def main() -> int:

@@ -9,11 +9,11 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from smart_cleanup.enrollment import FaceSample, cluster_face_samples, enroll_reference_folder
-from smart_cleanup.face_store import FaceCache
-from smart_cleanup.faces import FaceObservation, cosine_similarity
-from smart_cleanup.scanner import inspect_image, sha256_file
-from smart_cleanup.progress import OperationCancelled
+from photosift.enrollment import FaceSample, cluster_face_samples, enroll_reference_folder
+from photosift.face_store import FaceCache
+from photosift.faces import FaceObservation, cosine_similarity
+from photosift.scanner import inspect_image, sha256_file
+from photosift.progress import OperationCancelled
 
 
 class FakeFaceEngine:
@@ -102,7 +102,7 @@ class EnrollmentTests(unittest.TestCase):
             stop.set()
             return cosine_similarity(left, right)
 
-        with patch("smart_cleanup.enrollment.cosine_similarity", side_effect=compare) as similarity:
+        with patch("photosift.enrollment.cosine_similarity", side_effect=compare) as similarity:
             with self.assertRaises(OperationCancelled):
                 enroll_reference_folder(self.root, self.database, FakeFaceEngine(), cancel_event=stop)
         similarity.assert_called_once()
@@ -123,7 +123,7 @@ class EnrollmentTests(unittest.TestCase):
             if comparisons > earlier_comparisons:
                 raise OperationCancelled("Grouping cancelled")
 
-        with patch("smart_cleanup.enrollment.cosine_similarity", new=compare):
+        with patch("photosift.enrollment.cosine_similarity", new=compare):
             with self.assertRaises(OperationCancelled):
                 cluster_face_samples(samples, checkpoint=checkpoint)
         self.assertLess(comparisons, earlier_comparisons + 128)

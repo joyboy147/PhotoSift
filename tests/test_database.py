@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from smart_cleanup.database import ScanDatabase, connect_database
+from photosift.database import ScanDatabase, connect_database
 
 
 class DatabaseConnectionTests(unittest.TestCase):
@@ -51,7 +51,7 @@ class DatabaseConnectionTests(unittest.TestCase):
         connection.__enter__.return_value = connection
         connection.__exit__.return_value = False
 
-        with patch("smart_cleanup.database.sqlite3.connect", return_value=connection):
+        with patch("photosift.database.sqlite3.connect", return_value=connection):
             with connect_database("state.sqlite3") as opened:
                 self.assertIs(opened, connection)
 
@@ -65,7 +65,7 @@ class DatabaseConnectionTests(unittest.TestCase):
         connection.__exit__.return_value = False
 
         with self.assertRaisesRegex(RuntimeError, "failure"):
-            with patch("smart_cleanup.database.sqlite3.connect", return_value=connection):
+            with patch("photosift.database.sqlite3.connect", return_value=connection):
                 with connect_database("state.sqlite3"):
                     raise RuntimeError("failure")
 

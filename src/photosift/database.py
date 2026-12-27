@@ -5,7 +5,7 @@ from collections.abc import Iterable
 from contextlib import contextmanager
 from pathlib import Path
 
-from smart_cleanup.models import ImageRecord, ScanFailure
+from photosift.models import ImageRecord, ScanFailure
 
 
 SCHEMA = """

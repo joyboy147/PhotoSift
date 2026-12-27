@@ -3,7 +3,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from smart_cleanup.runtime import recommended_profile
+from photosift.runtime import recommended_profile
 
 
 class RuntimeTests(unittest.TestCase):
@@ -22,9 +22,9 @@ class RuntimeTests(unittest.TestCase):
 
     def test_low_memory_profile_uses_one_bounded_worker(self) -> None:
         with (
-            patch("smart_cleanup.runtime.os.cpu_count", return_value=16),
+            patch("photosift.runtime.os.cpu_count", return_value=16),
             patch(
-                "smart_cleanup.runtime._available_memory_bytes",
+                "photosift.runtime._available_memory_bytes",
                 return_value=1024**3,
             ),
         ):

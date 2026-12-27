@@ -5,8 +5,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.models import ImageRecord
+from photosift.database import ScanDatabase, connect_database
+from photosift.models import ImageRecord
 
 
 UserDecision = Literal["keep", "review", "delete"]

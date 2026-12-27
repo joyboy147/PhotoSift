@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 from PIL import Image
 
-from smart_cleanup.image_io import decode_opencv_image
+from photosift.image_io import decode_opencv_image
 
 
 class ImageIoTests(unittest.TestCase):

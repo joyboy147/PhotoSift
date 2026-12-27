@@ -5,17 +5,17 @@ import json
 from pathlib import Path
 from typing import Any
 
-from smart_cleanup.service import AnalysisSummary, analyse_folder
-from smart_cleanup.runtime import recommended_profile
-from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
-from smart_cleanup.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
-from smart_cleanup.people_store import PeopleStore
-from smart_cleanup.cleanup import CleanupSummary, analyse_cleanup_folder
-from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
-from smart_cleanup.deletion import build_deletion_plan, record_dry_run
-from smart_cleanup.content import OpenCvTextGraphicEngine
-from smart_cleanup.paths import DEFAULT_TEXT_MODEL
-from smart_cleanup.benchmark import benchmark_scan
+from photosift.service import AnalysisSummary, analyse_folder
+from photosift.runtime import recommended_profile
+from photosift.enrollment import EnrollmentSummary, enroll_reference_folder
+from photosift.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
+from photosift.people_store import PeopleStore
+from photosift.cleanup import CleanupSummary, analyse_cleanup_folder
+from photosift.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+from photosift.deletion import build_deletion_plan, record_dry_run
+from photosift.content import OpenCvTextGraphicEngine
+from photosift.paths import DEFAULT_TEXT_MODEL
+from photosift.benchmark import benchmark_scan
 
 
 DEFAULT_DATABASE = Path("photosift.sqlite3")

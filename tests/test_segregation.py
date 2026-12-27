@@ -8,12 +8,12 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from smart_cleanup.buckets import BUCKET_MARKER, is_generated_bucket
-from smart_cleanup.cleanup import ImageRecommendation
-from smart_cleanup.models import ImageRecord
-from smart_cleanup.progress import PauseController
-from smart_cleanup.scanner import inspect_image
-from smart_cleanup.segregation import (
+from photosift.buckets import BUCKET_MARKER, is_generated_bucket
+from photosift.cleanup import ImageRecommendation
+from photosift.models import ImageRecord
+from photosift.progress import PauseController
+from photosift.scanner import inspect_image
+from photosift.segregation import (
     _copy_verified,
     bucket_for,
     segregate_recommendations,
@@ -189,7 +189,7 @@ class SegregationTests(unittest.TestCase):
                 target.write_bytes(b"existing file")
                 return target, None
 
-            with patch("smart_cleanup.segregation._available_destination", side_effect=conflict):
+            with patch("photosift.segregation._available_destination", side_effect=conflict):
                 result = segregate_recommendations(root, (item,), {}, mode="move")
 
             self.assertEqual(len(result.failed), 1)

@@ -6,8 +6,8 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.service import analyse_folder
-from smart_cleanup.database import connect_database
+from photosift.service import analyse_folder
+from photosift.database import connect_database
 
 
 class ServiceTests(unittest.TestCase):

@@ -6,7 +6,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from smart_cleanup.paths import desktop_database_path
+from photosift.paths import desktop_database_path
 
 
 class DatabasePathTests(unittest.TestCase):
@@ -26,7 +26,7 @@ class DatabasePathTests(unittest.TestCase):
                 owner.execute("CREATE TABLE saved_people(name TEXT)")
                 owner.execute("INSERT INTO saved_people VALUES ('Person')")
                 owner.commit()
-                with patch("smart_cleanup.paths.sys.platform", "linux"), patch.dict(
+                with patch("photosift.paths.sys.platform", "linux"), patch.dict(
                     os.environ, {"XDG_STATE_HOME": str(folder / "state"), "PHOTOSIFT_DATABASE": ""}
                 ):
                     try:

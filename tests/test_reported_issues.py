@@ -7,13 +7,13 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
-from smart_cleanup.cleanup import ImageRecommendation
-from smart_cleanup.database import connect_database
-from smart_cleanup.face_store import FaceCache
-from smart_cleanup.faces import FaceObservation
-from smart_cleanup.people_store import PeopleStore
-from smart_cleanup.scanner import describe_unreadable, scan_folder
-from smart_cleanup.segregation import review_group, segregate_recommendations
+from photosift.cleanup import ImageRecommendation
+from photosift.database import connect_database
+from photosift.face_store import FaceCache
+from photosift.faces import FaceObservation
+from photosift.people_store import PeopleStore
+from photosift.scanner import describe_unreadable, scan_folder
+from photosift.segregation import review_group, segregate_recommendations
 
 
 def _item(faces=0, visual="photo_like", reasons=("No face detected",)):
@@ -53,8 +53,8 @@ class ReviewGroupTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             (root / "page.jpg").write_bytes(b"synthetic page")
-            from smart_cleanup.scanner import sha256_file
-            from smart_cleanup.models import ImageRecord
+            from photosift.scanner import sha256_file
+            from photosift.models import ImageRecord
             path = root / "page.jpg"
             image = ImageRecord(path, root, "cleanup", 14, 0, 1, 1, "JPEG", sha256_file(path))
             item = ImageRecommendation(
@@ -90,9 +90,9 @@ if __name__ == "__main__":
 
 class FaceExampleTests(unittest.TestCase):
     def test_moved_reference_photo_is_found_through_another_copy(self) -> None:
-        from smart_cleanup.scanner import scan_folder as scan
-        from smart_cleanup.database import ScanDatabase
-        from smart_cleanup.enrollment import enroll_reference_folder
+        from photosift.scanner import scan_folder as scan
+        from photosift.database import ScanDatabase
+        from photosift.enrollment import enroll_reference_folder
 
         class Engine:
             model_key = "model"

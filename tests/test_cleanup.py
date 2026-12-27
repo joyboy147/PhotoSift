@@ -8,19 +8,19 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from smart_cleanup.backends import AutomaticFallbackBackend, OpenCvCpuBackend
-from smart_cleanup.lighting_store import LightingCache
-from smart_cleanup.cleanup import CleanupPolicy, analyse_cleanup_folder
-from smart_cleanup.database import connect_database
-from smart_cleanup.enrollment import enroll_reference_folder
-from smart_cleanup.face_store import FaceCache
-from smart_cleanup.content_store import ContentCache
-from smart_cleanup.faces import FaceObservation
-from smart_cleanup.scanner import sha256_file
-from smart_cleanup.people_store import PeopleStore
-from smart_cleanup.content import ContentSignals
-from smart_cleanup.progress import OperationCancelled
-from smart_cleanup.lighting import LightingSignals
+from photosift.backends import AutomaticFallbackBackend, OpenCvCpuBackend
+from photosift.lighting_store import LightingCache
+from photosift.cleanup import CleanupPolicy, analyse_cleanup_folder
+from photosift.database import connect_database
+from photosift.enrollment import enroll_reference_folder
+from photosift.face_store import FaceCache
+from photosift.content_store import ContentCache
+from photosift.faces import FaceObservation
+from photosift.scanner import sha256_file
+from photosift.people_store import PeopleStore
+from photosift.content import ContentSignals
+from photosift.progress import OperationCancelled
+from photosift.lighting import LightingSignals
 
 
 class ColorFaceEngine:
@@ -183,7 +183,7 @@ class CleanupTests(unittest.TestCase):
             gpu = OpenCvCpuBackend(gpu_engine)
             cpu = OpenCvCpuBackend(ColorFaceEngine())
             db = root / "state.sqlite3"
-            with patch("smart_cleanup.cleanup.PeopleStore.load_protected_embeddings",
+            with patch("photosift.cleanup.PeopleStore.load_protected_embeddings",
                        return_value={"person": [(1.0, 0.0, 0.0)]}):
                 with patch.object(gpu, "analyse_faces", side_effect=RuntimeError("GPU unavailable")):
                     with patch.object(cpu, "analyse_faces", return_value=()):

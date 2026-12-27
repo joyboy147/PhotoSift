@@ -1,7 +1,7 @@
 from pathlib import Path
 
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.lighting import LightingSignals
+from photosift.database import ScanDatabase, connect_database
+from photosift.lighting import LightingSignals
 
 
 class LightingCache:

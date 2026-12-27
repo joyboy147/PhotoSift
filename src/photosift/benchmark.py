@@ -8,7 +8,7 @@ import tracemalloc
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-from smart_cleanup.scanner import scan_folder
+from photosift.scanner import scan_folder
 
 
 @dataclass(frozen=True, slots=True)

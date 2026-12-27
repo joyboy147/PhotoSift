@@ -10,14 +10,14 @@ import numpy as np
 
 from PIL import Image, ImageDraw, ImageFont
 
-from smart_cleanup.content import (
+from photosift.content import (
     ContentSignals,
     OpenCvTextGraphicEngine,
     classify_visual_type,
     plausible_text_layout,
 )
-from smart_cleanup.content_store import ContentCache
-from smart_cleanup.paths import DEFAULT_TEXT_MODEL
+from photosift.content_store import ContentCache
+from photosift.paths import DEFAULT_TEXT_MODEL
 
 
 class ContentTests(unittest.TestCase):

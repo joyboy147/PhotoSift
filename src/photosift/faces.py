@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, Sequence
 
-from smart_cleanup.image_io import decode_opencv_image
-from smart_cleanup.lighting import LOW_LIGHT_MEDIAN_LUMA, measure_lighting
+from photosift.image_io import decode_opencv_image
+from photosift.lighting import LOW_LIGHT_MEDIAN_LUMA, measure_lighting
 
 
 Embedding = tuple[float, ...]

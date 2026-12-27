@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import unittest
 
-from smart_cleanup import theme
+from photosift import theme
 
 HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
 

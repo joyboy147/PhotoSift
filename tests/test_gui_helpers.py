@@ -6,18 +6,18 @@ from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from smart_cleanup.faces import FaceMatch
-from smart_cleanup.gui import (
+from photosift.faces import FaceMatch
+from photosift.gui import (
     PhotoSiftApp,
     adaptive_window_size,
     folder_display_name,
     format_bytes,
     recommendation_values,
 )
-from smart_cleanup.cleanup import ImageRecommendation
-from smart_cleanup.models import ImageRecord
-from smart_cleanup.deletion import DeletionPlan
-from smart_cleanup.progress import OperationCancelled, PauseController
+from photosift.cleanup import ImageRecommendation
+from photosift.models import ImageRecord
+from photosift.deletion import DeletionPlan
+from photosift.progress import OperationCancelled, PauseController
 
 
 class GuiHelperTests(unittest.TestCase):
@@ -46,7 +46,7 @@ class GuiHelperTests(unittest.TestCase):
         app = Mock()
         app._cleanup_folders = []
         app.cleanup_var.get.return_value = "previous-folder"
-        with patch("smart_cleanup.gui.messagebox.showwarning") as warning:
+        with patch("photosift.gui.messagebox.showwarning") as warning:
             PhotoSiftApp._start_cleanup(app)
         warning.assert_called_once()
         app.cleanup_var.get.assert_not_called()
@@ -60,7 +60,7 @@ class GuiHelperTests(unittest.TestCase):
         app._face_settings.return_value = (0.9, 16)
         backend = SimpleNamespace(face_model_key="test", capabilities=SimpleNamespace(label="CPU"))
         app._cleanup_backend.return_value = (Mock(), Mock(), backend)
-        with patch("smart_cleanup.gui.PeopleStore"):
+        with patch("photosift.gui.PeopleStore"):
             PhotoSiftApp._start_cleanup(app)
         run = app._run_with_progress.call_args.args[0]
         cancel = Event()
@@ -69,7 +69,7 @@ class GuiHelperTests(unittest.TestCase):
             cancel.set()
             return Mock()
 
-        with patch("smart_cleanup.gui.analyse_cleanup_folder", side_effect=analyze) as worker:
+        with patch("photosift.gui.analyse_cleanup_folder", side_effect=analyze) as worker:
             with self.assertRaises(OperationCancelled):
                 run(Mock(), cancel, PauseController())
         worker.assert_called_once()
@@ -84,7 +84,7 @@ class GuiHelperTests(unittest.TestCase):
         window = Mock()
         window.winfo_exists.return_value = True
 
-        with patch("smart_cleanup.gui.messagebox.showwarning") as warning:
+        with patch("photosift.gui.messagebox.showwarning") as warning:
             PhotoSiftApp._refresh_plan_for_trash(app, plan, window)
 
         warning.assert_called_once()
@@ -94,7 +94,7 @@ class GuiHelperTests(unittest.TestCase):
         gui_source = (
             Path(__file__).resolve().parents[1]
             / "src"
-            / "smart_cleanup"
+            / "photosift"
             / "gui.py"
         ).read_text(encoding="utf-8")
         self.assertTrue(gui_source.isascii())

@@ -9,25 +9,25 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Literal
 
-from smart_cleanup.backends import AnalysisBackend, OpenCvCpuBackend
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.duplicates import find_exact_duplicates
-from smart_cleanup.face_store import FaceCache
-from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
-from smart_cleanup.lighting import LightingSignals, analyse_lighting
-from smart_cleanup.lighting_store import LightingCache
-from smart_cleanup.models import ImageRecord, ScanResult
-from smart_cleanup.people_store import PeopleStore
-from smart_cleanup.scanner import require_unchanged_image, scan_folder
-from smart_cleanup.content import (
+from photosift.backends import AnalysisBackend, OpenCvCpuBackend
+from photosift.database import ScanDatabase, connect_database
+from photosift.duplicates import find_exact_duplicates
+from photosift.face_store import FaceCache
+from photosift.faces import FaceEngine, FaceMatch, best_protected_match
+from photosift.lighting import LightingSignals, analyse_lighting
+from photosift.lighting_store import LightingCache
+from photosift.models import ImageRecord, ScanResult
+from photosift.people_store import PeopleStore
+from photosift.scanner import require_unchanged_image, scan_folder
+from photosift.content import (
     ContentEngine,
     ContentSignals,
     VisualType,
     classify_visual_type,
 )
-from smart_cleanup.content_store import ContentCache
-from smart_cleanup.performance import PerformanceRecorder, PerformanceReport
-from smart_cleanup.progress import (
+from photosift.content_store import ContentCache
+from photosift.performance import PerformanceRecorder, PerformanceReport
+from photosift.progress import (
     OperationCancelled,
     PauseController,
     ProgressCallback,

@@ -26,20 +26,20 @@ Git. Read `models/README.md` before changing model sources or versions.
 
 ## Repository layout
 
-- `src/smart_cleanup/scanner.py`: safe recursive image discovery and hashing
-- `src/smart_cleanup/faces.py`: YuNet detection and SFace embeddings
-- `src/smart_cleanup/lighting.py`: low-light and backlit quality signal
-- `src/smart_cleanup/content.py`: PP-OCR text-layout analysis
-- `src/smart_cleanup/backends.py`: local inference backend contract and CPU backend
-- `src/smart_cleanup/performance.py`: local-only timing and benchmark metrics
-- `src/smart_cleanup/enrollment.py`: reference-folder face clustering
-- `src/smart_cleanup/people_store.py`: protected-person decisions
-- `src/smart_cleanup/cleanup.py`: cleanup recommendations
-- `src/smart_cleanup/decisions.py`: persistent Keep/Review/Delete selections
-- `src/smart_cleanup/deletion.py`: audited dry-run and recycle-bin safety layer
-- `src/smart_cleanup/database.py`: idempotent SQLite schema
-- `src/smart_cleanup/gui.py`: Tkinter application
-- `src/smart_cleanup/cli.py`: command-line workflows
+- `src/photosift/scanner.py`: safe recursive image discovery and hashing
+- `src/photosift/faces.py`: YuNet detection and SFace embeddings
+- `src/photosift/lighting.py`: low-light and backlit quality signal
+- `src/photosift/content.py`: PP-OCR text-layout analysis
+- `src/photosift/backends.py`: local inference backend contract and CPU backend
+- `src/photosift/performance.py`: local-only timing and benchmark metrics
+- `src/photosift/enrollment.py`: reference-folder face clustering
+- `src/photosift/people_store.py`: protected-person decisions
+- `src/photosift/cleanup.py`: cleanup recommendations
+- `src/photosift/decisions.py`: persistent Keep/Review/Delete selections
+- `src/photosift/deletion.py`: audited dry-run and recycle-bin safety layer
+- `src/photosift/database.py`: idempotent SQLite schema
+- `src/photosift/gui.py`: Tkinter application
+- `src/photosift/cli.py`: command-line workflows
 - `tests/`: deterministic unit and integration tests
 - `docs/development.md`: current architecture and setup
 - `PROJECT_PLAN.md`: historical product proposal

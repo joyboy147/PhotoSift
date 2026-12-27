@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from smart_cleanup.performance import PerformanceRecorder
+from photosift.performance import PerformanceRecorder
 
 
 class FakeClock:

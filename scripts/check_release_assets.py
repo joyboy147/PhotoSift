@@ -26,7 +26,7 @@ def sha256(path: Path) -> str:
 
 def main() -> int:
     errors: list[str] = []
-    icon = ROOT / "src" / "smart_cleanup" / "assets" / "photosift-icon.png"
+    icon = ROOT / "src" / "photosift" / "assets" / "photosift-icon.png"
     readme_icon = ROOT / "assets" / "photosift-icon.png"
     windows_icon = ROOT / "assets" / "photosift-icon.ico"
     try:

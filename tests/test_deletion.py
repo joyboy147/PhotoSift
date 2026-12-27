@@ -7,16 +7,16 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.decisions import DecisionStore
-from smart_cleanup.deletion import (
+from photosift.database import ScanDatabase, connect_database
+from photosift.decisions import DecisionStore
+from photosift.deletion import (
     build_deletion_plan,
     confirmation_matches,
     confirmation_phrase,
     move_plan_to_trash,
     record_dry_run,
 )
-from smart_cleanup.scanner import scan_folder
+from photosift.scanner import scan_folder
 
 
 def seed_recommendations(root: Path, database: Path, category_by_name: dict[str, str]) -> None:

@@ -5,12 +5,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.face_store import _decode_embedding
-from smart_cleanup.faces import Embedding, cosine_similarity
+from photosift.database import ScanDatabase, connect_database
+from photosift.face_store import _decode_embedding
+from photosift.faces import Embedding, cosine_similarity
 
 if TYPE_CHECKING:
-    from smart_cleanup.enrollment import PersonCluster
+    from photosift.enrollment import PersonCluster
 
 
 @dataclass(frozen=True, slots=True)

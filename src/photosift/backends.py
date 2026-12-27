@@ -7,10 +7,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from smart_cleanup.content import ContentEngine, ContentSignals
-from smart_cleanup.faces import FaceEngine, FaceObservation
-from smart_cleanup.image_io import decode_opencv_image
-from smart_cleanup.lighting import LightingSignals, analyse_lighting, measure_lighting
+from photosift.content import ContentEngine, ContentSignals
+from photosift.faces import FaceEngine, FaceObservation
+from photosift.image_io import decode_opencv_image
+from photosift.lighting import LightingSignals, analyse_lighting, measure_lighting
 
 
 @dataclass(frozen=True, slots=True)

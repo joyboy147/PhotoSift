@@ -6,8 +6,8 @@ from unittest.mock import Mock
 import cv2
 import numpy as np
 
-from smart_cleanup.faces import OpenCvFaceEngine, best_protected_match, cosine_similarity
-from smart_cleanup.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
+from photosift.faces import OpenCvFaceEngine, best_protected_match, cosine_similarity
+from photosift.paths import DEFAULT_DETECTOR_MODEL, DEFAULT_RECOGNIZER_MODEL
 
 
 class FaceMatchingTests(unittest.TestCase):

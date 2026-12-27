@@ -3,7 +3,7 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 
-from smart_cleanup.models import DuplicateGroup, ImageRecord
+from photosift.models import DuplicateGroup, ImageRecord
 
 
 def find_exact_duplicates(images: Iterable[ImageRecord]) -> tuple[DuplicateGroup, ...]:

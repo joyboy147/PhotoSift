@@ -10,15 +10,15 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from smart_cleanup.buckets import is_generated_bucket
-from smart_cleanup.models import FileIdentity, FolderRole, ImageRecord, ScanFailure, ScanResult
-from smart_cleanup.progress import (
+from photosift.buckets import is_generated_bucket
+from photosift.models import FileIdentity, FolderRole, ImageRecord, ScanFailure, ScanResult
+from photosift.progress import (
     OperationCancelled,
     PauseController,
     ProgressCallback,
     ProgressUpdate,
 )
-from smart_cleanup.runtime import recommended_profile
+from photosift.runtime import recommended_profile
 
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})

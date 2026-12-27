@@ -5,8 +5,8 @@ import unittest
 import cv2
 import numpy as np
 
-from smart_cleanup.faces import OpenCvFaceEngine
-from smart_cleanup.lighting import measure_lighting
+from photosift.faces import OpenCvFaceEngine
+from photosift.lighting import measure_lighting
 
 
 def _solid(value: int) -> np.ndarray:

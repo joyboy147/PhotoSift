@@ -19,19 +19,19 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageOps, ImageTk
 
-from smart_cleanup.cleanup import CleanupPolicy, CleanupSummary, ImageRecommendation, analyse_cleanup_folder
-from smart_cleanup.backends import (
+from photosift.cleanup import CleanupPolicy, CleanupSummary, ImageRecommendation, analyse_cleanup_folder
+from photosift.backends import (
     AutomaticFallbackBackend,
     BackendUnavailableError,
     OpenCvCpuBackend,
     OpenCvCudaBackend,
     select_backend,
 )
-from smart_cleanup.enrollment import EnrollmentSummary, enroll_reference_folder
-from smart_cleanup.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
-from smart_cleanup.folder_picker import choose_folder
-from smart_cleanup.people_store import PeopleStore, SavedCluster
-from smart_cleanup.progress import (
+from photosift.enrollment import EnrollmentSummary, enroll_reference_folder
+from photosift.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
+from photosift.folder_picker import choose_folder
+from photosift.people_store import PeopleStore, SavedCluster
+from photosift.progress import (
     OperationCancelled,
     PauseController,
     ProgressCallback,
@@ -39,17 +39,17 @@ from smart_cleanup.progress import (
     ProgressUpdate,
     format_duration,
 )
-from smart_cleanup.paths import (
+from photosift.paths import (
     desktop_database_path,
     DEFAULT_APP_ICON,
     DEFAULT_DETECTOR_MODEL,
     DEFAULT_RECOGNIZER_MODEL,
     DEFAULT_TEXT_MODEL,
 )
-from smart_cleanup.buckets import is_generated_bucket
-from smart_cleanup.content import OpenCvTextGraphicEngine
-from smart_cleanup.decisions import DecisionStore, UserDecision
-from smart_cleanup.deletion import (
+from photosift.buckets import is_generated_bucket
+from photosift.content import OpenCvTextGraphicEngine
+from photosift.decisions import DecisionStore, UserDecision
+from photosift.deletion import (
     DeletionPlan,
     TrashResult,
     build_deletion_plan,
@@ -58,7 +58,7 @@ from smart_cleanup.deletion import (
     move_plan_to_trash,
     record_dry_run,
 )
-from smart_cleanup.segregation import (
+from photosift.segregation import (
     BUCKET_NAMES,
     SegregationResult,
     bucket_for,
@@ -66,7 +66,7 @@ from smart_cleanup.segregation import (
     review_group,
     segregate_recommendations,
 )
-from smart_cleanup.theme import (
+from photosift.theme import (
     DARK,
     audit_colours,
     SYSTEM,

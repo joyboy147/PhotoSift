@@ -4,8 +4,8 @@ import struct
 from collections.abc import Sequence
 from pathlib import Path
 
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.faces import FaceObservation
+from photosift.database import ScanDatabase, connect_database
+from photosift.faces import FaceObservation
 
 
 def _encode_embedding(embedding: Sequence[float]) -> bytes:

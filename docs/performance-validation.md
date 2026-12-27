@@ -48,8 +48,8 @@ synthetic data and have passed the public-safety check.
 - Byte-based ETA is used for hashing and file organization when byte totals are
   known; file-based ETA is used for inference.
 
-See [worker limits](../src/smart_cleanup/runtime.py) and
-[ETA defaults](../src/smart_cleanup/progress.py) for the implementation.
+See [worker limits](../src/photosift/runtime.py) and
+[ETA defaults](../src/photosift/progress.py) for the implementation.
 The benchmark accepts explicit worker limits.
 
 ## CPU baseline and optional CUDA

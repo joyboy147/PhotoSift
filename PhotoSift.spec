@@ -14,11 +14,11 @@ if sys.platform.startswith("linux"):
             tcl_binaries.append((str(library), "."))
 
 analysis = Analysis(
-    [str(project_root / "src" / "smart_cleanup" / "gui.py")],
+    [str(project_root / "src" / "photosift" / "gui.py")],
     pathex=[str(project_root / "src")],
     binaries=tcl_binaries,
     datas=[
-        (str(project_root / "src" / "smart_cleanup" / "assets"), "smart_cleanup/assets"),
+        (str(project_root / "src" / "photosift" / "assets"), "photosift/assets"),
         (str(project_root / "THIRD_PARTY_NOTICES.md"), "."),
         (str(project_root / "licenses"), "licenses"),
         *model_files,

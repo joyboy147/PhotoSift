@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from smart_cleanup import folder_picker
+from photosift import folder_picker
 
 
 class FolderPickerTests(unittest.TestCase):

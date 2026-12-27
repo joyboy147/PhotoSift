@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from smart_cleanup.content import ContentSignals
-from smart_cleanup.database import ScanDatabase, connect_database
+from photosift.content import ContentSignals
+from photosift.database import ScanDatabase, connect_database
 
 
 class ContentCache:

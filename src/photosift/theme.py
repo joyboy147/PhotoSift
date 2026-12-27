@@ -20,7 +20,7 @@ DARK = "dark"
 THEME_LABELS = {SYSTEM: "System default", LIGHT: "Light", DARK: "Dark"}
 _LABEL_TO_THEME = {label: name for name, label in THEME_LABELS.items()}
 
-_CUSTOM_THEME_IDS = {LIGHT: "smart_cleanup_light", DARK: "smart_cleanup_dark"}
+_CUSTOM_THEME_IDS = {LIGHT: "photosift_light", DARK: "photosift_dark"}
 
 PALETTES: dict[str, dict[str, str]] = {
     SYSTEM: {

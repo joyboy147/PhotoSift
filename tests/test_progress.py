@@ -4,7 +4,7 @@ import threading
 import time
 import unittest
 
-from smart_cleanup.progress import (
+from photosift.progress import (
     PauseController,
     ProgressEstimator,
     ProgressUpdate,

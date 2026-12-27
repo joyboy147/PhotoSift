@@ -16,15 +16,12 @@ dependencies = [
 ]
 
 [project.scripts]
-photosift = "smart_cleanup.cli:main"
-photosift-gui = "smart_cleanup.gui:main"
-# Compatibility aliases retained for existing installations.
-smart-cleanup = "smart_cleanup.cli:main"
-smart-cleanup-gui = "smart_cleanup.gui:main"
+photosift = "photosift.cli:main"
+photosift-gui = "photosift.gui:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-smart_cleanup = ["assets/*.png", "assets/*.ico"]
+photosift = ["assets/*.png", "assets/*.ico"]
 

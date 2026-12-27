@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol
 
-from smart_cleanup.image_io import decode_opencv_image
+from photosift.image_io import decode_opencv_image
 
 
 @dataclass(frozen=True, slots=True)

@@ -6,9 +6,9 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.enrollment import enroll_reference_folder
-from smart_cleanup.faces import FaceObservation
-from smart_cleanup.people_store import PeopleStore
+from photosift.enrollment import enroll_reference_folder
+from photosift.faces import FaceObservation
+from photosift.people_store import PeopleStore
 
 
 class FakeEngine:

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from smart_cleanup.backends import (
+from photosift.backends import (
     AutomaticFallbackBackend,
     BackendCapabilities,
     BackendUnavailableError,
@@ -16,8 +16,8 @@ from smart_cleanup.backends import (
     recommended_batch_policy,
     select_backend,
 )
-from smart_cleanup.content import ContentSignals
-from smart_cleanup.faces import FaceObservation
+from photosift.content import ContentSignals
+from photosift.faces import FaceObservation
 
 
 class FakeFaceEngine:

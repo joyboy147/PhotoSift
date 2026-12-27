@@ -6,13 +6,13 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from smart_cleanup.database import ScanDatabase
-from smart_cleanup.face_store import FaceCache
-from smart_cleanup.faces import Embedding, FaceEngine, FaceObservation, cosine_similarity
-from smart_cleanup.models import ImageRecord, ScanFailure, ScanResult
-from smart_cleanup.scanner import require_unchanged_image, scan_folder
-from smart_cleanup.people_store import PeopleStore
-from smart_cleanup.progress import (
+from photosift.database import ScanDatabase
+from photosift.face_store import FaceCache
+from photosift.faces import Embedding, FaceEngine, FaceObservation, cosine_similarity
+from photosift.models import ImageRecord, ScanFailure, ScanResult
+from photosift.scanner import require_unchanged_image, scan_folder
+from photosift.people_store import PeopleStore
+from photosift.progress import (
     OperationCancelled, PauseController, ProgressCallback, ProgressUpdate,
 )
 

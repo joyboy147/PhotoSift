@@ -5,9 +5,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from smart_cleanup.database import connect_database
-from smart_cleanup.decisions import DecisionStore
-from smart_cleanup.models import ImageRecord
+from photosift.database import connect_database
+from photosift.decisions import DecisionStore
+from photosift.models import ImageRecord
 
 
 def image(path: Path, content_hash: str = "hash-v1") -> ImageRecord:

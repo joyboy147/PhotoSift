@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from smart_cleanup.database import ScanDatabase, connect_database
-from smart_cleanup.decisions import DecisionStore
-from smart_cleanup.models import ImageRecord
-from smart_cleanup.scanner import scan_folder, sha256_file
+from photosift.database import ScanDatabase, connect_database
+from photosift.decisions import DecisionStore
+from photosift.models import ImageRecord
+from photosift.scanner import scan_folder, sha256_file
 
 
 IssueSeverity = Literal["warning", "blocker"]

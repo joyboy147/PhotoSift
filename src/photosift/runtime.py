@@ -62,7 +62,7 @@ def recommended_profile() -> RuntimeProfile:
     # Four validation/hash workers is a safer default for slow disks than the
     # previous cap of eight; users can still override it in benchmarks.
     scan_workers = max(1, min(worker_limit, logical_cpus // 2))
-    from smart_cleanup.backends import available_backends
+    from photosift.backends import available_backends
 
     backends = tuple(
         item.backend_id for item in available_backends() if item.available

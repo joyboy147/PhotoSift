@@ -1,4 +1,4 @@
-from smart_cleanup.cli import main
+from photosift.cli import main
 
 
 if __name__ == "__main__":
