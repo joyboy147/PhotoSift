@@ -66,7 +66,7 @@ from smart_cleanup.segregation import (
 )
 from smart_cleanup.theme import (
     audit_colours,
-    DARK,
+    SYSTEM,
     THEME_LABELS,
     apply_theme as apply_app_theme,
     category_colours,
@@ -226,8 +226,8 @@ class PhotoSiftApp:
         self.root.geometry(f"{width}x{height}+{left}+{top}")
         self.root.minsize(min(760, width), min(520, height))
 
-        self.style = apply_app_theme(self.root, DARK)
-        self.dark_mode = True
+        self.style = apply_app_theme(self.root, SYSTEM)
+        self.dark_mode = False
 
         self._app_icon = self._load_brand_image(128)
         self._brand_logo = self._load_brand_image(40)
@@ -258,7 +258,7 @@ class PhotoSiftApp:
         self.face_threshold_var = tk.DoubleVar(value=DEFAULT_FACE_CONFIDENCE)
         self.min_face_size_var = tk.IntVar(value=16)
         self.match_threshold_var = tk.DoubleVar(value=DEFAULT_MATCH_STRICTNESS)
-        self.theme_var = tk.StringVar(value=label_for(DARK))
+        self.theme_var = tk.StringVar(value=label_for(SYSTEM))
         self.execution_mode_var = tk.StringVar(value="Automatic")
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
         self._progress_queue: queue.Queue[ProgressUpdate] = queue.Queue()
@@ -283,6 +283,9 @@ class PhotoSiftApp:
         self._recommendations: dict[str, ImageRecommendation] = {}
         self._duplicate_highlighted: list[str] = []
         self._decisions: dict[Path, UserDecision] = {}
+        # Choices brought back from earlier scans, and ones made since this scan began.
+        self._restored: set[Path] = set()
+        self._decided_now: set[Path] = set()
         self._cluster_preview_photos: list[ImageTk.PhotoImage] = []
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
 
@@ -455,12 +458,6 @@ class PhotoSiftApp:
         if hasattr(self, "cleanup_queue_list"):
             colours = listbox_colours(theme)
             self.cleanup_queue_list.configure(**colours)
-            self.review_menu.configure(
-                background=colours["background"], foreground=colours["foreground"],
-                activebackground=colours["selectbackground"],
-                activeforeground=colours["selectforeground"],
-                selectcolor=colours["foreground"],
-            )
 
     @staticmethod
     def _wrap_to(label: ttk.Label, container: tk.Misc, margin: int = 36) -> None:
@@ -764,18 +761,21 @@ class PhotoSiftApp:
 
     def _show_protected_people(self, only: tuple[int, ...] | None = None) -> None:
         """List everyone protected, including people saved by earlier searches."""
-        if self._busy:
-            return
+        busy = self._busy
         store = PeopleStore(self.database_var.get().strip())
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
         dialog.title("Protected people")
         self._size_dialog(dialog, 720, 520)
         dialog.transient(self.root)
-        dialog.grab_set()
+        if not busy:
+            # During a scan, leave Pause and Cancel usable.
+            dialog.grab_set()
         footer = ttk.Frame(dialog, padding=8)
         footer.pack(side="bottom", fill="x")
         ttk.Button(footer, text="Close", command=dialog.destroy).pack(side="right")
+        if busy:
+            ttk.Label(footer, text="Protection can be changed after the scan.").pack(side="left")
         body = self._scrollable_dialog_body(dialog)
         photos: list[ImageTk.PhotoImage] = []
         dialog._photos = photos  # type: ignore[attr-defined]
@@ -838,7 +838,10 @@ class PhotoSiftApp:
                     card.destroy()
                     self._refresh_clusters()
 
-                ttk.Button(box, text="Remove protection", command=remove).pack(anchor="e")
+                ttk.Button(
+                    box, text="Remove protection", command=remove,
+                    state="disabled" if busy else "normal",
+                ).pack(anchor="e")
 
         show_people()
 
@@ -1001,6 +1004,13 @@ class PhotoSiftApp:
             self._filter_notice, text="Show all photos", command=self._clear_filters,
         ).pack(side="left", padx=(8, 0))
         self._filter_row = filter_row
+        self._restored_notice = ttk.Frame(self._scan_results)
+        self._restored_label = ttk.Label(self._restored_notice, style="Warning.TLabel")
+        self._restored_label.pack(side="left")
+        ttk.Button(
+            self._restored_notice, text="Clear saved decisions",
+            command=self._clear_restored_decisions,
+        ).pack(side="left", padx=(8, 0))
 
         body = ttk.Panedwindow(self._scan_results, orient="horizontal")
         table_frame = ttk.Frame(body)
@@ -1185,29 +1195,42 @@ class PhotoSiftApp:
             command=lambda: self._set_cleanup_decision("delete"),
         )
         self.delete_select_button.pack(side="left")
-        more_actions = ttk.Menubutton(decision_row, text="More options")
-        more_actions.pack(side="left", padx=(8, 0))
-        self.review_menu = tk.Menu(more_actions, tearoff=False, postcommand=self._update_review_menu)
-        more_actions.configure(menu=self.review_menu)
-        self.review_menu.add_command(
-            label="Send to Review", command=lambda: self._set_cleanup_decision("review"),
-        )
-        self.review_menu.add_command(label="Clear decision", command=self._clear_cleanup_decision)
-        self.review_menu.add_separator()
+        more_row = ttk.Frame(actions)
+        more_visible = tk.BooleanVar(value=False)
+
+        def toggle_more() -> None:
+            if more_visible.get():
+                more_row.pack(fill="x", pady=(6, 0))
+                self._update_more_options()
+            else:
+                more_row.pack_forget()
+
+        _text_toggle(
+            decision_row, more_visible, "More options", "Fewer options", toggle_more,
+        ).pack(side="left", padx=(8, 0))
         self._select_all_var = tk.BooleanVar(value=False)
         self._memes_var = tk.BooleanVar(value=False)
         self._filters_before_memes = ("All", "All")
-        self.review_menu.add_checkbutton(
-            label="Select all filtered (0)", variable=self._select_all_var,
+        self._send_review_button = ttk.Button(
+            more_row, text="Send to Review",
+            command=lambda: self._set_cleanup_decision("review"),
+        )
+        self._clear_decision_button = ttk.Button(
+            more_row, text="Clear decision", command=self._clear_cleanup_decision,
+        )
+        self._select_all_check = ttk.Checkbutton(
+            more_row, text="Select all filtered (0)", variable=self._select_all_var,
             command=self._toggle_select_all,
         )
-        self.review_menu.add_checkbutton(
-            label="Show only undecided", variable=self.unmarked_only_var, command=self._apply_filters,
+        ttk.Checkbutton(
+            more_row, text="Show only undecided", variable=self.unmarked_only_var,
+            command=self._apply_filters,
         )
-        self.review_menu.add_checkbutton(
-            label="Show memes and quotes (0)", variable=self._memes_var,
+        self._memes_check = ttk.Checkbutton(
+            more_row, text="Show memes and quotes (0)", variable=self._memes_var,
             command=self._toggle_memes,
         )
+        self._wrap_controls(more_row)
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
         self._update_folder_controls()
@@ -1229,15 +1252,6 @@ class PhotoSiftApp:
             self._select_visible_batch()
         else:
             self.cleanup_tree.selection_set(())
-
-    def _close_menu_when_inactive(self) -> None:
-        if not self.review_menu.winfo_ismapped():
-            return
-        if _app_has_focus(self.root):
-            self.root.after(200, self._close_menu_when_inactive)
-        else:
-            self.review_menu.unpost()
-            self.review_menu.grab_release()
 
     def _review_likely_forwards(self) -> None:
         self.category_filter_var.set("Review")
@@ -1995,6 +2009,8 @@ class PhotoSiftApp:
         self._gallery_rendered = None
         self._set_result_counts(0, 0, 0)
         self._decisions.clear()
+        self._restored.clear()
+        self._decided_now.clear()
         self.deletion_source.configure(values=())
         self.deletion_source.set("")
         self._update_result_actions()
@@ -2074,6 +2090,7 @@ class PhotoSiftApp:
         self._decisions = DecisionStore(self.database_var.get().strip()).load(
             item.image for item in recommendations
         )
+        self._restored = {path for path in self._decisions if path not in self._decided_now}
         self._update_completed_results()
         failures = tuple(failure for summary in summaries for failure in summary.result.failures)
         if failures:
@@ -2283,7 +2300,6 @@ class PhotoSiftApp:
 
     def _update_filtered_count(self) -> None:
         count = len(self.cleanup_tree.get_children())
-        self.review_menu.entryconfigure(3, label=f"Select all filtered ({count:,})")
         filtered = (
             self.category_filter_var.get() != "All"
             or self.visual_filter_var.get() != "All"
@@ -2296,14 +2312,21 @@ class PhotoSiftApp:
             self._filter_notice.pack(after=self._filter_row, fill="x", pady=(4, 0))
         else:
             self._filter_notice.pack_forget()
+        self._update_more_options()
 
-    def _update_review_menu(self) -> None:
-        selected = bool(self.cleanup_tree.selection())
-        state = "normal" if selected and not self.keep_button.instate(["disabled"]) else "disabled"
-        for index in (0, 1):
-            self.review_menu.entryconfigure(index, state=state)
-        self.review_menu.entryconfigure(
-            3, state="normal" if self.cleanup_tree.get_children() else "disabled",
+    def _update_more_options(self) -> None:
+        visible = self.cleanup_tree.get_children()
+        selection = self.cleanup_tree.selection()
+        state = (
+            "normal" if selection and not self.keep_button.instate(["disabled"])
+            else "disabled"
+        )
+        self._send_review_button.configure(state=state)
+        self._clear_decision_button.configure(state=state)
+        self._select_all_var.set(bool(visible) and set(visible) <= set(selection))
+        self._select_all_check.configure(
+            text=f"Select all filtered ({len(visible):,})",
+            state="normal" if visible else "disabled",
         )
         # Never offer a filter that would only produce an empty list.
         memes = sum(
@@ -2317,15 +2340,10 @@ class PhotoSiftApp:
             and self.visual_filter_var.get() == "Forwarded graphic"
         )
         self._memes_var.set(showing_memes)
-        self.review_menu.entryconfigure(
-            5, label=f"Show memes and quotes ({memes:,})",
+        self._memes_check.configure(
+            text=f"Show memes and quotes ({memes:,})",
             state="normal" if memes or showing_memes else "disabled",
         )
-        visible = self.cleanup_tree.get_children()
-        self._select_all_var.set(
-            bool(visible) and set(visible) <= set(self.cleanup_tree.selection())
-        )
-        self.root.after(200, self._close_menu_when_inactive)
 
     def _insert_cleanup_rows(self, rows) -> None:
         selected_filter = {
@@ -2423,6 +2441,8 @@ class PhotoSiftApp:
             messagebox.showerror("Could not save decision", str(error))
             return
         self._decisions.update({item.image.path: decision for item in selected})
+        self._decided_now.update(item.image.path for item in selected)
+        self._restored.difference_update(item.image.path for item in selected)
         self._render_cleanup()
         self._update_decision_summary()
 
@@ -2444,7 +2464,43 @@ class PhotoSiftApp:
         self._render_cleanup()
         self._update_decision_summary()
 
+    def _clear_restored_decisions(self) -> None:
+        items = [
+            item for item in self._recommendations.values()
+            if item.image.path in self._restored and item.image.path in self._decisions
+        ]
+        if not items or self._busy or not messagebox.askyesno(
+            "Clear saved decisions",
+            f"Clear {len(items):,} decision(s) saved in earlier scans? Your files stay in place.",
+            parent=self.root, default="no",
+        ):
+            return
+        try:
+            DecisionStore(self.database_var.get().strip()).clear_many(item.image for item in items)
+        except Exception as error:
+            messagebox.showerror("Could not clear decisions", str(error))
+            return
+        for item in items:
+            self._decisions.pop(item.image.path, None)
+        self._restored.clear()
+        self._render_cleanup()
+        self._update_decision_summary()
+
+    def _update_restored_notice(self) -> None:
+        count = sum(
+            item.image.path in self._restored and item.image.path in self._decisions
+            for item in self._recommendations.values()
+        )
+        if count:
+            self._restored_label.configure(
+                text=f"{count:,} decision(s) restored from earlier scans",
+            )
+            self._restored_notice.pack(after=self._filter_row, fill="x", pady=(4, 0))
+        else:
+            self._restored_notice.pack_forget()
+
     def _update_decision_summary(self) -> None:
+        self._update_restored_notice()
         self._update_result_actions()
         marked_delete = [
             item
@@ -2874,6 +2930,7 @@ class PhotoSiftApp:
         self._highlight_duplicate_links()
         self._show_cleanup_preview()
         self._update_decision_summary()
+        self._update_more_options()
 
     @staticmethod
     def _recommendation_tags(item: ImageRecommendation) -> tuple[str, ...]:
