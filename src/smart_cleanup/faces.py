@@ -166,7 +166,9 @@ class OpenCvFaceEngine:
         self._model_key = "opencv-yunet-sface:" + hashlib.sha256(
             f"{self._model_key};rotate={ROTATION_RETRY_ANGLES}".encode()
         ).hexdigest()
-        self._compatible_model_keys = tuple(dict.fromkeys([self._model_key, *compatible_keys]))
+        base_key = self._model_key
+        self._model_key += f";opencv={cv2.__version__}"
+        self._compatible_model_keys = tuple(dict.fromkeys([self._model_key, base_key, *compatible_keys]))
         self._min_face_size = min_face_size
         detector_args = [
             str(self.detector_model),

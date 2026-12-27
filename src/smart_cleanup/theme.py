@@ -7,6 +7,8 @@ Theme box at the top right.
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import tkinter as tk
 from tkinter import ttk
 
@@ -317,10 +319,35 @@ def _tk_option_defaults(theme: str) -> dict[str, str]:
     }
 
 
+def _system_prefers_dark() -> bool:
+    try:
+        if sys.platform == "win32":
+            import winreg
+
+            with winreg.OpenKey(
+                winreg.HKEY_CURRENT_USER,
+                r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            ) as key:
+                return winreg.QueryValueEx(key, "AppsUseLightTheme")[0] == 0
+        if sys.platform.startswith("linux"):
+            setting = subprocess.run(
+                ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
+                capture_output=True, text=True, timeout=0.5, check=False,
+            )
+            return setting.returncode == 0 and setting.stdout.strip().strip("'") == "prefer-dark"
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+    return False
+
+
 def apply_theme(root: tk.Misc, theme: str) -> ttk.Style:
     """Switch the whole UI to ``theme`` ("system", "light" or "dark"), live."""
     if theme not in PALETTES:
         raise ValueError(f"Unknown theme: {theme}")
+    if theme == LIGHT:
+        theme = SYSTEM
+    elif theme == SYSTEM and _system_prefers_dark():
+        theme = DARK
     style = ttk.Style(root)
     if not _state["native_theme"]:
         _state["native_theme"] = style.theme_use()

@@ -53,6 +53,27 @@ def seed_recommendations(root: Path, database: Path, category_by_name: dict[str,
 
 
 class DeletionPlanTests(unittest.TestCase):
+    def test_explicit_plan_scope_excludes_older_removal_marks(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / "current.png", root / "earlier.png"
+            Image.new("RGB", (20, 20), "red").save(first)
+            Image.new("RGB", (20, 20), "blue").save(second)
+            db = root / "state.sqlite3"
+            seed_recommendations(root, db, {
+                first.name: "suggested_for_deletion",
+                second.name: "suggested_for_deletion",
+            })
+            images = {image.path: image for image in scan_folder(root).images}
+            store = DecisionStore(db)
+            store.set_many(images.values(), "delete")
+            scope = frozenset({(first, images[first].content_hash)})
+            plan = build_deletion_plan(root, db, scope=scope)
+            moved = []
+            move_plan_to_trash(plan, db, trash=moved.append)
+            self.assertEqual(moved, [str(first)])
+            self.assertEqual(store.get(images[second]), "delete")
+
     def test_exact_duplicate_plan_retains_one_copy_and_records_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

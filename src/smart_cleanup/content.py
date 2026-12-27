@@ -97,7 +97,7 @@ class OpenCvTextGraphicEngine:
         digest = hashlib.sha256(self.model_path.read_bytes())
         settings = (
             f"size={input_size};binary={binary_threshold};"
-            f"polygon={polygon_threshold};classifier=visual-v7"
+            f"polygon={polygon_threshold};classifier=visual-v7;opencv={cv2.__version__}"
         )
         if runtime_label not in {"cpu", "opencv-cpu"}:
             settings += f";runtime={runtime_label}"

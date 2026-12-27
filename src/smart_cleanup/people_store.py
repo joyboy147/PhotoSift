@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from smart_cleanup.database import ScanDatabase, connect_database
 from smart_cleanup.face_store import _decode_embedding
-from smart_cleanup.faces import Embedding
+from smart_cleanup.faces import Embedding, cosine_similarity
 
 if TYPE_CHECKING:
     from smart_cleanup.enrollment import PersonCluster
@@ -145,12 +145,39 @@ class PeopleStore:
             for row in rows
         )
 
+    def repeated_clusters(self, run_id: int) -> dict[str, int | None]:
+        """Map overlapping unconfirmed groups to their owner when every face agrees."""
+        with connect_database(self.database.path) as connection:
+            return self._repeated_clusters(connection, run_id)
+
+    @staticmethod
+    def _repeated_clusters(connection, run_id: int) -> dict[str, int | None]:
+        rows = connection.execute(
+            """
+            SELECT m.cluster_id,
+                   CASE WHEN COUNT(DISTINCT e.person_id) = 1
+                         AND SUM(e.person_id IS NULL) = 0 THEN MIN(e.person_id) END
+            FROM enrollment_cluster_members AS m
+            JOIN enrollment_runs AS r ON r.id = m.run_id
+            LEFT JOIN cluster_decisions AS d
+              ON d.run_id = m.run_id AND d.cluster_id = m.cluster_id
+            LEFT JOIN protected_face_examples AS e
+              ON e.content_hash = m.content_hash AND e.face_index = m.face_index
+             AND e.model_key = r.model_key
+            WHERE m.run_id = ? AND d.person_id IS NULL
+            GROUP BY m.cluster_id HAVING COUNT(e.person_id) > 0
+            """,
+            (run_id,),
+        )
+        return dict(rows)
+
     def protect_clusters(
         self,
         cluster_ids: Sequence[str],
         *,
         run_id: int | None = None,
         label: str | None = None,
+        person_id: int | None = None,
     ) -> int:
         if not cluster_ids:
             raise ValueError("at least one cluster must be selected")
@@ -160,6 +187,7 @@ class PeopleStore:
 
         with connect_database(self.database.path) as connection:
             connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("BEGIN IMMEDIATE")
             placeholders = ",".join("?" for _ in cluster_ids)
             rows = connection.execute(
                 f"""
@@ -173,10 +201,21 @@ class PeopleStore:
             if missing:
                 raise ValueError(f"unknown clusters: {', '.join(missing)}")
 
-            cursor = connection.execute(
-                "INSERT INTO protected_people(label) VALUES (?)", (label,)
-            )
-            person_id = int(cursor.lastrowid)
+            overlaps = self._repeated_clusters(connection, selected_run)
+            repeated = [overlaps[key] for key in found if key in overlaps]
+            if repeated and person_id is None:
+                if len(repeated) == len(found) and None not in repeated and len(set(repeated)) == 1:
+                    return repeated[0]
+                raise ValueError("Some examples are already saved. Choose the saved person before adding examples.")
+            if person_id is None:
+                cursor = connection.execute(
+                    "INSERT INTO protected_people(label) VALUES (?)", (label,)
+                )
+                person_id = int(cursor.lastrowid)
+            elif not connection.execute(
+                "SELECT 1 FROM protected_people WHERE id = ?", (person_id,)
+            ).fetchone():
+                raise ValueError("The saved person no longer exists.")
             model_key_row = connection.execute(
                 "SELECT model_key FROM enrollment_runs WHERE id = ?", (selected_run,)
             ).fetchone()
@@ -191,7 +230,7 @@ class PeopleStore:
                     """,
                     (selected_run, cluster_id),
                 ).fetchone()
-                if previous is not None and previous[0] is not None:
+                if previous is not None and previous[0] is not None and previous[0] != person_id:
                     connection.execute(
                         """
                         DELETE FROM protected_face_examples
@@ -360,6 +399,41 @@ class PeopleStore:
         ordered = sorted(examples.values(), key=lambda item: not item[0])
         return tuple((path, box) for _, path, box in ordered[:limit])
 
+    def rename_person(self, person_id: int, label: str) -> None:
+        with connect_database(self.database.path) as connection:
+            cursor = connection.execute(
+                "UPDATE protected_people SET label = ? WHERE id = ?",
+                (label.strip() or None, person_id),
+            )
+            if cursor.rowcount != 1:
+                raise ValueError("The saved person no longer exists.")
+
+    def merge_people(self, keep_id: int, other_id: int) -> None:
+        if keep_id == other_id:
+            raise ValueError("Choose two different saved people.")
+        with connect_database(self.database.path) as connection:
+            connection.execute("PRAGMA foreign_keys = ON")
+            connection.execute("BEGIN IMMEDIATE")
+            count = connection.execute(
+                "SELECT COUNT(*) FROM protected_people WHERE id IN (?, ?)",
+                (keep_id, other_id),
+            ).fetchone()[0]
+            if count != 2:
+                raise ValueError("One of the saved people no longer exists.")
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO protected_face_examples(person_id, content_hash, model_key, face_index)
+                SELECT ?, content_hash, model_key, face_index
+                FROM protected_face_examples WHERE person_id = ?
+                """,
+                (keep_id, other_id),
+            )
+            connection.execute(
+                "UPDATE cluster_decisions SET person_id = ? WHERE person_id = ?",
+                (keep_id, other_id),
+            )
+            connection.execute("DELETE FROM protected_people WHERE id = ?", (other_id,))
+
     def remove_person(self, person_id: int) -> None:
         """Stop protecting one person. Photos and face caches are not touched."""
         with connect_database(self.database.path) as connection:
@@ -369,9 +443,57 @@ class PeopleStore:
             )
             connection.execute("DELETE FROM protected_people WHERE id = ?", (person_id,))
 
+    def suggest_person(self, cluster: SavedCluster) -> int | None:
+        """Suggest a saved person only if all sampled faces favor one clear match."""
+        with connect_database(self.database.path) as connection:
+            run = connection.execute(
+                "SELECT model_key FROM enrollment_runs WHERE id = ?", (cluster.run_id,)
+            ).fetchone()
+            if run is None:
+                return None
+            model_key = str(run[0])
+            rows = connection.execute(
+                """
+                SELECT o.embedding, o.embedding_dimensions
+                FROM enrollment_cluster_members AS m
+                JOIN face_observations AS o
+                  ON o.content_hash = m.content_hash AND o.face_index = m.face_index
+                WHERE m.run_id = ? AND m.cluster_id = ? AND o.model_key = ?
+                ORDER BY o.confidence DESC LIMIT 5
+                """,
+                (cluster.run_id, cluster.cluster_id, model_key),
+            ).fetchall()
+        saved = self.load_protected_embeddings(model_key.partition(";opencv=")[0])
+        if not rows or not saved:
+            return None
+        winners = set()
+        for data, dimensions in rows:
+            sample = _decode_embedding(data, dimensions)
+            scores = sorted(
+                ((max(cosine_similarity(sample, face) for face in faces), name)
+                 for name, faces in saved.items() if faces),
+                reverse=True,
+            )
+            if not scores or scores[0][0] < 0.65:
+                return None
+            if len(scores) > 1 and scores[0][0] - scores[1][0] < 0.10:
+                return None
+            winners.add(scores[0][1])
+        if len(winners) != 1:
+            return None
+        identity = next(iter(winners)).rsplit("person-", 1)[-1].removesuffix("]")
+        return int(identity)
+
     def load_protected_embeddings(
-        self, model_key: str | None = None
+        self, model_key: str | None = None, *, person_ids: frozenset[int] | None = None,
     ) -> dict[str, list[Embedding]]:
+        # OpenCV versions partition derived caches. Protected examples from
+        # the same recognizer and settings remain available across upgrades.
+        version_pattern = (
+            model_key + ";opencv=*"
+            if model_key and model_key.startswith("opencv-yunet-sface:") and ";" not in model_key
+            else None
+        )
         with connect_database(self.database.path) as connection:
             rows = connection.execute(
                 """
@@ -382,13 +504,15 @@ class PeopleStore:
                   ON o.content_hash = e.content_hash
                  AND o.model_key = e.model_key
                  AND o.face_index = e.face_index
-                WHERE (? IS NULL OR e.model_key = ?)
+                WHERE (? IS NULL OR e.model_key = ? OR e.model_key GLOB ?)
                 ORDER BY p.id, e.content_hash, e.face_index
                 """,
-                (model_key, model_key),
+                (model_key, model_key, version_pattern),
             ).fetchall()
         protected: dict[str, list[Embedding]] = {}
         for person_id, label, dimensions, data in rows:
+            if person_ids is not None and person_id not in person_ids:
+                continue
             identity = f"person-{int(person_id):03d}"
             key = f"{label} [{identity}]" if label else identity
             protected.setdefault(key, []).append(

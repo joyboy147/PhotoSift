@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from smart_cleanup.backends import OpenCvCpuBackend
+from smart_cleanup.backends import AutomaticFallbackBackend, OpenCvCpuBackend
 from smart_cleanup.lighting_store import LightingCache
 from smart_cleanup.cleanup import CleanupPolicy, analyse_cleanup_folder
 from smart_cleanup.database import connect_database
@@ -68,6 +68,43 @@ class FailingFaceEngine(ColorFaceEngine):
 
 
 class CleanupTests(unittest.TestCase):
+    def test_session_protection_and_confirmed_new_examples(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference, new_examples, cleanup = (root / name for name in ("ref", "new", "photos"))
+            for folder in (reference, new_examples, cleanup):
+                folder.mkdir()
+            Image.new("RGB", (64, 64), "red").save(reference / "dad.png")
+            Image.new("RGB", (64, 64), "blue").save(reference / "friend.png")
+            Image.new("RGB", (68, 68), "red").save(new_examples / "dad-again.png")
+            Image.new("RGB", (64, 64), "red").save(cleanup / "dad.png")
+            Image.new("RGB", (64, 64), "blue").save(cleanup / "friend.png")
+            database = root / "state.db"
+            engine = ColorFaceEngine()
+            store = PeopleStore(database)
+            enrolled = enroll_reference_folder(reference, database, engine)
+            ids = {
+                cluster.representative_path.stem: store.protect_clusters([cluster.cluster_id])
+                for cluster in store.list_clusters(enrolled.enrollment_run_id)
+            }
+            new = enroll_reference_folder(new_examples, database, engine)
+            group, = store.list_clusters(new.enrollment_run_id)
+            dad = ids["dad"]
+            self.assertEqual(store.suggest_person(group), dad)
+            self.assertEqual(store.list_protected_people()[0].example_count, 1)
+            store.protect_clusters([group.cluster_id], run_id=group.run_id, person_id=dad)
+            self.assertEqual(len(store.list_protected_people()), 2)
+            dad_record = next(person for person in store.list_protected_people() if person.person_id == dad)
+            self.assertEqual(dad_record.example_count, 2)
+
+            scan = analyse_cleanup_folder(cleanup, database, engine, protected_person_ids=frozenset({dad}))
+            self.assertEqual(
+                {item.image.path.name: item.category for item in scan.recommendations},
+                {"dad.png": "important", "friend.png": "review"},
+            )
+            with self.assertRaisesRegex(ValueError, "no protected people"):
+                analyse_cleanup_folder(cleanup, database, engine, protected_person_ids=frozenset())
+
     def test_input_changed_during_analysis_never_populates_caches_or_duplicate_bucket(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             parent = Path(directory)
@@ -134,6 +171,48 @@ class CleanupTests(unittest.TestCase):
             self.assertEqual(changed.cached_images, 0)
             self.assertEqual(changed.recommendations[0].category, "review")
             self.assertIsNone(changed.recommendations[0].best_match)
+
+    def test_automatic_mode_retries_primary_after_cached_cpu_fallback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            photos = root / "photos"
+            photos.mkdir()
+            Image.new("RGB", (64, 64), "red").save(photos / "face.png")
+            gpu_engine = ColorFaceEngine()
+            gpu_engine.model_key = "test-gpu"
+            gpu = OpenCvCpuBackend(gpu_engine)
+            cpu = OpenCvCpuBackend(ColorFaceEngine())
+            db = root / "state.sqlite3"
+            with patch("smart_cleanup.cleanup.PeopleStore.load_protected_embeddings",
+                       return_value={"person": [(1.0, 0.0, 0.0)]}):
+                with patch.object(gpu, "analyse_faces", side_effect=RuntimeError("GPU unavailable")):
+                    with patch.object(cpu, "analyse_faces", return_value=()):
+                        fallback = analyse_cleanup_folder(
+                            photos, db, gpu_engine, backend=AutomaticFallbackBackend(gpu, cpu),
+                        )
+                recovered = analyse_cleanup_folder(
+                    photos, db, gpu_engine, backend=AutomaticFallbackBackend(gpu, cpu),
+                )
+            self.assertEqual(fallback.recommendations[0].category, "review")
+            self.assertEqual(recovered.recommendations[0].category, "important")
+
+    def test_incomplete_face_cache_is_rebuilt_without_losing_protection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            photos = root / "photos"
+            photos.mkdir()
+            Image.new("RGB", (64, 64), "red").save(photos / "face.png")
+            db = root / "state.sqlite3"
+            engine = ColorFaceEngine()
+            enrolled = enroll_reference_folder(photos, db, engine)
+            people = PeopleStore(db)
+            people.protect_clusters([enrolled.clusters[0].cluster_id])
+            with connect_database(db) as connection:
+                connection.execute("UPDATE face_analyses SET face_count = 2")
+            result = analyse_cleanup_folder(photos, db, engine)
+            self.assertEqual(result.recommendations[0].category, "important")
+            self.assertEqual(result.analysed_images, 1)
+            self.assertTrue(people.load_protected_embeddings(engine.model_key))
 
     def test_cached_scan_skips_decode_and_still_checks_file_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

@@ -172,6 +172,7 @@ def analyse_cleanup_folder(
     performance_recorder: PerformanceRecorder | None = None,
     result_callback: Callable[[ImageRecommendation], None] | None = None,
     policy: CleanupPolicy = CleanupPolicy(),
+    protected_person_ids: frozenset[int] | None = None,
 ) -> CleanupSummary:
     if not -1.0 <= match_threshold <= 1.0:
         raise ValueError("match threshold must be between -1 and 1")
@@ -189,7 +190,8 @@ def analyse_cleanup_folder(
     )
     people = PeopleStore(database_path)
     for model_key in compatible_keys:
-        for person_id, embeddings in people.load_protected_embeddings(model_key).items():
+        embeddings_by_person = people.load_protected_embeddings(model_key, person_ids=protected_person_ids)
+        for person_id, embeddings in embeddings_by_person.items():
             protected.setdefault(person_id, []).extend(embeddings)
     if not protected:
         raise ValueError("no protected people exist; confirm reference clusters first")
@@ -254,8 +256,8 @@ def analyse_cleanup_folder(
         observations = None
         lighting = None
         content_signals = None
-        face_cache_key = active_backend.face_model_key
-        content_cache_key = active_backend.content_model_key
+        face_cache_key = getattr(active_backend, "face_cache_key", active_backend.face_model_key)
+        content_cache_key = getattr(active_backend, "content_cache_key", active_backend.content_model_key)
         complete_cache_hit = False
         pending_lighting = False
         started = time.perf_counter()
@@ -299,6 +301,7 @@ def analyse_cleanup_folder(
                         image.path, decoded_image
                     )
                     stage_seconds["face_analysis"] += time.perf_counter() - started
+                    face_cache_key = getattr(active_backend, "face_cache_key", active_backend.face_model_key)
                     pending_faces = True
                 else:
                     face_cache_hit = True
@@ -315,8 +318,12 @@ def analyse_cleanup_folder(
                 analysis_errors.append(f"Lighting analysis failed: {error}")
             finally:
                 stage_seconds["lighting_analysis"] += time.perf_counter() - started
+        current_content_key = getattr(active_backend, "content_cache_key", active_backend.content_model_key)
+        if current_content_key != content_cache_key:
+            content_signals = None
+            content_cache_key = current_content_key
         pending_content = False
-        if decoded_image is not None and content_cache is not None:
+        if decoded_image is not None and content_cache is not None and content_cache_key is not None:
             try:
                 if content_signals is None:
                     content_signals = content_cache.load(image.content_hash, content_cache_key or "")
@@ -328,6 +335,7 @@ def analyse_cleanup_folder(
                     stage_seconds["content_analysis"] += (
                         time.perf_counter() - started
                     )
+                    content_cache_key = getattr(active_backend, "content_cache_key", active_backend.content_model_key)
                     pending_content = content_signals is not None
             except Exception as error:
                 analysis_errors.append(f"Text analysis failed: {error}")

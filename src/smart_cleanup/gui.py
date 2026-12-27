@@ -12,6 +12,7 @@ import tkinter.font as tkfont
 import webbrowser
 from collections import Counter
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
 from typing import Any
@@ -66,10 +67,12 @@ from smart_cleanup.segregation import (
     segregate_recommendations,
 )
 from smart_cleanup.theme import (
+    DARK,
     audit_colours,
     SYSTEM,
     THEME_LABELS,
     apply_theme as apply_app_theme,
+    current_theme,
     category_colours,
     duplicate_colours,
     label_for,
@@ -183,6 +186,8 @@ REVIEW_GROUP_FILTERS = {
     "Review: likely keep": "likely-keep",
 }
 DUPLICATE_LINK_TAG = "duplicate_link"
+DUPLICATE_EXTRA_TAG = "duplicate_extra"
+DUPLICATE_GROUP_TAG = "duplicate_group"
 DECISION_LABELS = {"keep": "Keep", "review": "Send to Review", "delete": "Marked for removal"}
 
 
@@ -285,14 +290,20 @@ class PhotoSiftApp:
         self._progress_backend_var = tk.StringVar(value="Active backend: CPU")
         self._progress_indeterminate = False
         self._cluster_items: dict[str, SavedCluster] = {}
+        self._repeated_clusters: dict[str, int | None] = {}
         self._recommendations: dict[str, ImageRecommendation] = {}
         self._duplicate_highlighted: list[str] = []
+        self._duplicate_keepers: set[Path] = set()
         self._decisions: dict[Path, UserDecision] = {}
         # Choices brought back from earlier scans, and ones made since this scan began.
+        self._session_person_ids: set[int] = set()
         self._restored: set[Path] = set()
-        self._decided_now: set[Path] = set()
         self._cluster_preview_photos: list[ImageTk.PhotoImage] = []
         self._cleanup_preview_photos: list[ImageTk.PhotoImage] = []
+        self._preview_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="photosift-preview")
+        self._preview_future = None
+        self._preview_poll_job = None
+        self.root.bind("<Destroy>", self._close_preview_executor, add="+")
 
         self._build_ui()
         self._bind_shortcuts()
@@ -420,17 +431,23 @@ class PhotoSiftApp:
         notebook.pack(fill="both", expand=True, pady=(12, 0))
         self._update_setup_navigation()
         self._update_result_actions()
-        self.reference_choose_button.focus_set()
+        self._choose_people_button.focus_set()
 
     def _has_protected_people(self) -> bool:
         try:
-            return bool(PeopleStore(self.database_var.get().strip()).list_protected_people())
+            saved = PeopleStore(self.database_var.get().strip()).list_protected_people()
+            self._session_person_ids.intersection_update(person.person_id for person in saved)
+            return bool(self._session_person_ids)
         except (OSError, sqlite3.Error):
             return False
 
     def _update_setup_navigation(self, _event: object | None = None) -> None:
         ready = self._has_protected_people()
         self.notebook.tab(1, state="normal" if ready else "disabled")
+        self._choose_people_button.configure(text=(
+            f"Choose people to protect ({len(self._session_person_ids)})..."
+            if ready else "Choose people to protect..."
+        ))
         if ready:
             self.continue_to_scan.pack(side="right")
         else:
@@ -450,6 +467,7 @@ class PhotoSiftApp:
     def _change_theme(self, _event: object | None = None) -> None:
         theme = theme_for_label(self.theme_var.get())
         self.style = apply_app_theme(self.root, theme)
+        theme = current_theme()
         default_font = tkfont.nametofont("TkDefaultFont")
         self.style.configure(
             "Treeview", rowheight=max(26, default_font.metrics("linespace") + 10)
@@ -457,9 +475,9 @@ class PhotoSiftApp:
         if hasattr(self, "cleanup_tree"):
             for tag, colours in category_colours(theme).items():
                 self.cleanup_tree.tag_configure(tag, **colours)
-            self.cleanup_tree.tag_configure(
-                DUPLICATE_LINK_TAG, **duplicate_colours(theme)
-            )
+            self.cleanup_tree.tag_configure(DUPLICATE_LINK_TAG, **duplicate_colours(theme))
+            purple, text = ("#4d315e", "#f3e8ff") if theme == DARK else ("#e8d7f6", "#332044")
+            self.cleanup_tree.tag_configure(DUPLICATE_EXTRA_TAG, background=purple, foreground=text)
         if hasattr(self, "cleanup_queue_list"):
             colours = listbox_colours(theme)
             self.cleanup_queue_list.configure(**colours)
@@ -657,24 +675,20 @@ class PhotoSiftApp:
         ttk.Label(
             tab,
             text=(
-                "Choose a Reference folder with photos of family or friends you want to protect. "
-                "You will confirm who to protect after PhotoSift finds faces."
+                "Choose saved people for this session or add reference photos to find someone new."
             ),
             style="Status.TLabel",
         ).pack(fill="x", anchor="w", pady=(2, 10))
         controls = ttk.Frame(tab)
         controls.pack(fill="x", pady=(12, 0))
-        self.reference_choose_button = ttk.Button(
-            controls, text="Choose Reference folder...", command=self._choose_reference,
+        self._choose_people_button = ttk.Button(
+            controls, text="Choose people to protect...", command=self._show_protected_people,
         )
-        self.reference_choose_button.pack(side="left")
+        self._choose_people_button.pack(side="left")
         self.reference_name_label = ttk.Label(controls, textvariable=self.reference_name_var)
         self.enroll_button = ttk.Button(
             controls, text="Find people", command=self._start_enrollment,
         )
-        ttk.Button(
-            controls, text="Protected people...", command=self._show_protected_people,
-        ).pack(side="left", padx=(8, 0))
         self.continue_to_scan = ttk.Button(
             controls, text="Continue to scan", command=self._continue_to_scan,
         )
@@ -758,19 +772,28 @@ class PhotoSiftApp:
             decisions, text="Ignore selected", command=self._ignore_selected
         )
         self.ignore_button.pack(side="left", padx=8)
+        self._attach_examples_button = ttk.Button(
+            decisions, text="Add to saved person...", command=self._attach_selected_examples,
+            state="disabled",
+        )
+        self._attach_examples_button.pack(side="left", padx=(6, 0))
         self._ignore_tooltip = ToolTip(
             self.ignore_button,
             "Excludes this detected face group from protected people. It does not delete or ignore any photos during cleanup.",
         )
         body.pack(fill="both", expand=True)
 
-    def _show_protected_people(self, only: tuple[int, ...] | None = None) -> None:
+    def _show_protected_people(
+        self, only: tuple[int, ...] | None = None, *, attach: SavedCluster | None = None,
+    ) -> None:
         """List everyone protected, including people saved by earlier searches."""
         busy = self._busy
         store = PeopleStore(self.database_var.get().strip())
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
-        dialog.title("Protected people")
+        dialog.title("Add examples to a saved person" if attach else (
+            "Choose people to protect" if only is None else "Matched protected people"
+        ))
         self._size_dialog(dialog, 720, 520)
         dialog.transient(self.root)
         if not busy:
@@ -779,11 +802,39 @@ class PhotoSiftApp:
         footer = ttk.Frame(dialog, padding=8)
         footer.pack(side="bottom", fill="x")
         ttk.Button(footer, text="Close", command=dialog.destroy).pack(side="right")
+        if only is None and attach is None and not busy:
+            def choose_reference() -> None:
+                dialog.destroy()
+                self._choose_reference()
+
+            ttk.Button(footer, text="Add reference photos...", command=choose_reference).pack(side="left")
+            more = ttk.Menubutton(footer, text="More options")
+            more.pack(side="left", padx=(8, 0))
+            menu = tk.Menu(more, tearoff=False)
+            more.configure(menu=menu)
+            menu.add_command(
+                label="Merge saved people...",
+                command=lambda: self._merge_saved_people(dialog, store, refresh_people),
+            )
         if busy:
             ttk.Label(footer, text="Protection can be changed after the scan.").pack(side="left")
         body = self._scrollable_dialog_body(dialog)
         photos: list[ImageTk.PhotoImage] = []
         dialog._photos = photos  # type: ignore[attr-defined]
+
+        suggestion = None
+        if attach is not None:
+            try:
+                suggestion = store.suggest_person(attach)
+            except (OSError, ValueError, sqlite3.Error):
+                pass
+            for path, box in store.cluster_face_examples(attach)[:3]:
+                try:
+                    crop = self._face_crop(path, box)
+                except (OSError, ValueError, tk.TclError):
+                    continue
+                photos.append(crop)
+                ttk.Label(body, image=crop).pack(anchor="w")
 
         def show_people() -> None:
             people = [
@@ -793,17 +844,10 @@ class PhotoSiftApp:
             intro = ttk.Label(
                 body,
                 text=(
-                    (
-                        "Everyone listed here is protected in every scan. Remove anyone you "
-                        "do not recognize, or whose examples show a different person, then "
-                        "analyze again."
-                        if only is None else
-                        "Protected people matched in the selected photo."
-                    )
-                    if people else
-                    "Nobody is protected yet." if only is None else
-                    "These people are no longer protected. Analyze again to refresh."
-                ),
+                    "Confirm which saved person these new examples belong to." if attach else
+                    "Check the people you want to protect for this session. Saved people are available next time." if only is None else
+                    "Protected people matched in the selected photo."
+                ) if people else "No saved people. Add reference photos to get started.",
                 wraplength=620, justify="left",
             )
             intro.pack(anchor="w", pady=(0, 8))
@@ -815,9 +859,47 @@ class PhotoSiftApp:
                     body, text=f"{name} - {person.example_count} face example(s)", padding=6,
                 )
                 box.pack(fill="x", pady=(0, 8))
+                if attach is not None:
+                    def add_examples(person_id=person.person_id, shown=name) -> None:
+                        if self._busy or not messagebox.askyesno(
+                            "Confirm face examples", f"Do these examples show {shown}?",
+                            parent=dialog, default="no",
+                        ):
+                            return
+                        try:
+                            store.protect_clusters(
+                                [attach.cluster_id], run_id=attach.run_id, person_id=person_id,
+                            )
+                        except (OSError, ValueError, sqlite3.Error) as error:
+                            messagebox.showerror("Could not add examples", str(error), parent=dialog)
+                            return
+                        self._session_person_ids.add(person_id)
+                        dialog.destroy()
+                        self._refresh_clusters()
+                        self._update_setup_navigation()
+
+                    if suggestion == person.person_id:
+                        ttk.Label(box, text="Suggested match").pack(anchor="w")
+                    ttk.Button(box, text=f"Add examples to {name}", command=add_examples).pack(anchor="w")
+                elif only is None:
+                    included = tk.BooleanVar(master=dialog, value=person.person_id in self._session_person_ids)
+
+                    def toggle(person_id=person.person_id, checked=included) -> None:
+                        if checked.get():
+                            self._session_person_ids.add(person_id)
+                        else:
+                            self._session_person_ids.discard(person_id)
+                        self._update_setup_navigation()
+                        if self._recommendations:
+                            self._scan_rules_changed()
+
+                    ttk.Checkbutton(
+                        box, text="Protect this session", variable=included, command=toggle,
+                        state="disabled" if busy else "normal",
+                    ).pack(anchor="w")
                 faces = ttk.Frame(box)
                 faces.pack(fill="x")
-                for index, (path, face) in enumerate(store.person_face_examples(person.person_id)):
+                for index, (path, face) in enumerate(store.person_face_examples(person.person_id, limit=2 if only is None else 12)):
                     cell: dict[str, Any] = {"padding": 3}
                     try:
                         photo = self._face_crop(path, face)
@@ -839,16 +921,150 @@ class PhotoSiftApp:
                     ):
                         return
                     store.remove_person(person_id)
+                    self._session_person_ids.discard(person_id)
+                    self._update_setup_navigation()
                     # Remove just this card so the rest of the window stays still.
                     card.destroy()
                     self._refresh_clusters()
 
-                ttk.Button(
-                    box, text="Remove protection", command=remove,
-                    state="disabled" if busy else "normal",
-                ).pack(anchor="e")
+                if only is None and attach is None:
+                    def rename(person_id=person.person_id, old_label=person.label) -> None:
+                        if self._busy:
+                            return
+                        label = simpledialog.askstring(
+                            "Rename saved person", "Name (leave blank to use the person ID)",
+                            initialvalue=old_label or "", parent=dialog,
+                        )
+                        if label is None:
+                            return
+                        try:
+                            store.rename_person(person_id, label)
+                        except (OSError, ValueError, sqlite3.Error) as error:
+                            messagebox.showerror("Could not rename person", str(error), parent=dialog)
+                            return
+                        self._refresh_clusters()
+                        refresh_people()
+
+                    actions = ttk.Frame(box)
+                    actions.pack(anchor="e")
+                    ttk.Button(
+                        actions, text="Rename...", command=rename,
+                        state="disabled" if busy else "normal",
+                    ).pack(side="left", padx=(0, 6))
+                    ttk.Button(
+                        actions, text="Remove saved person", command=remove,
+                        state="disabled" if busy else "normal",
+                    ).pack(side="left")
+
+        def refresh_people() -> None:
+            for child in body.winfo_children():
+                child.destroy()
+            photos.clear()
+            show_people()
 
         show_people()
+
+    def _merge_saved_people(
+        self, parent: tk.Toplevel, store: PeopleStore, on_merge: Callable[[], None],
+    ) -> None:
+        if self._busy:
+            return
+        people = store.list_protected_people()
+        if len(people) < 2:
+            messagebox.showinfo("Merge saved people", "Save at least two people to merge them.", parent=parent)
+            return
+        ids = {
+            f"{person.label or 'Saved person'} [person-{person.person_id:03d}]": person.person_id
+            for person in people
+        }
+        dialog = tk.Toplevel(parent)
+        style_toplevel(dialog)
+        dialog.title("Merge saved people")
+        self._size_dialog(dialog, 700, 420)
+        dialog.transient(parent)
+        dialog.grab_set()
+        frame = ttk.Frame(dialog, padding=12)
+        frame.pack(fill="both", expand=True)
+        ttk.Label(
+            frame, text="Choose two profiles that show the same person.",
+        ).pack(anchor="w", pady=(0, 8))
+        footer = ttk.Frame(frame)
+        footer.pack(side="bottom", fill="x")
+        profiles = ttk.Frame(frame)
+        profiles.pack(fill="both", expand=True)
+        choices: list[tk.StringVar] = []
+        previews: list[ttk.Frame] = []
+        images: list[ImageTk.PhotoImage] = []
+
+        def close(_event: object | None = None) -> str:
+            dialog.destroy()
+            if parent.winfo_exists():
+                parent.grab_set()
+            return "break"
+
+        def refresh(_event: object | None = None) -> None:
+            for preview in previews:
+                for child in preview.winfo_children():
+                    child.destroy()
+            images.clear()
+            for choice, preview in zip(choices, previews):
+                person_id = ids.get(choice.get())
+                if person_id is None:
+                    continue
+                for path, face in store.person_face_examples(person_id, limit=3):
+                    try:
+                        crop = self._face_crop(path, face)
+                    except (OSError, ValueError, tk.TclError):
+                        continue
+                    images.append(crop)
+                    ttk.Label(preview, image=crop).pack(side="left", padx=2)
+                if not preview.winfo_children():
+                    ttk.Label(preview, text="No preview available for this profile.").pack()
+            selected = [choice.get() for choice in choices]
+            merge_button.configure(state="normal" if all(selected) and selected[0] != selected[1] else "disabled")
+
+        for column, caption in enumerate(("Profile and name to keep", "Profile to merge into it")):
+            pane = ttk.LabelFrame(profiles, text=caption, padding=8)
+            pane.grid(row=0, column=column, sticky="nsew", padx=3)
+            profiles.columnconfigure(column, weight=1)
+            choice = tk.StringVar(master=dialog)
+            picker = ttk.Combobox(pane, textvariable=choice, values=tuple(ids), state="readonly", width=22)
+            picker.pack(fill="x")
+            picker.bind("<<ComboboxSelected>>", refresh)
+            preview = ttk.Frame(pane)
+            preview.pack(fill="x", pady=8)
+            choices.append(choice)
+            previews.append(preview)
+
+        def merge() -> None:
+            keep, other = (ids.get(choice.get()) for choice in choices)
+            if keep is None or other is None or keep == other or self._busy:
+                return
+            if not messagebox.askyesno(
+                "Confirm merge",
+                f"Merge these saved profiles and keep the name {choices[0].get()}?",
+                parent=dialog, default="no",
+            ):
+                return
+            try:
+                store.merge_people(keep, other)
+            except (OSError, ValueError, sqlite3.Error) as error:
+                messagebox.showerror("Could not merge people", str(error), parent=dialog)
+                return
+            if other in self._session_person_ids:
+                self._session_person_ids.remove(other)
+                self._session_person_ids.add(keep)
+            close()
+            self._refresh_clusters()
+            if self._recommendations:
+                self._scan_rules_changed()
+            on_merge()
+
+        ttk.Button(footer, text="Cancel", command=close).pack(side="right")
+        merge_button = ttk.Button(footer, text="Merge profiles", command=merge, state="disabled")
+        merge_button.pack(side="right", padx=(0, 8))
+        dialog.protocol("WM_DELETE_WINDOW", close)
+        dialog.bind("<Escape>", close)
 
     @staticmethod
     def _face_crop(path: Path, face: tuple[float, float, float, float]) -> ImageTk.PhotoImage:
@@ -1098,6 +1314,9 @@ class PhotoSiftApp:
         table_frame.rowconfigure(0, weight=1)
         table_frame.columnconfigure(0, weight=1)
         self.cleanup_tree.tag_configure(DUPLICATE_LINK_TAG, **duplicate_colours())
+        self._duplicate_group_font = tkfont.nametofont("TkDefaultFont").copy()
+        self._duplicate_group_font.configure(weight="bold")
+        self.cleanup_tree.tag_configure(DUPLICATE_GROUP_TAG, font=self._duplicate_group_font)
         self.cleanup_tree.bind("<<TreeviewSelect>>", self._on_cleanup_select)
 
         self._gallery_page = 0
@@ -1234,6 +1453,9 @@ class PhotoSiftApp:
         self._memes_check = ttk.Checkbutton(
             more_row, text="Show memes and quotes (0)", variable=self._memes_var,
             command=self._toggle_memes,
+        )
+        self._restore_decisions_button = ttk.Button(
+            more_row, text="Restore saved decisions", command=self._restore_saved_decisions,
         )
         self._wrap_controls(more_row)
         body.pack(fill="both", expand=True)
@@ -1752,7 +1974,9 @@ class PhotoSiftApp:
 
     def _refresh_clusters(self, run_id: int | None = None) -> None:
         try:
-            clusters = PeopleStore(self.database_var.get().strip()).list_clusters(run_id)
+            store = PeopleStore(self.database_var.get().strip())
+            clusters = store.list_clusters(run_id)
+            self._repeated_clusters = store.repeated_clusters(clusters[0].run_id) if clusters else {}
         except Exception as error:
             messagebox.showerror("Could not load clusters", str(error))
             return
@@ -1766,7 +1990,11 @@ class PhotoSiftApp:
                 text=item.cluster_id,
                 values=(
                     item.face_count,
-                    item.decision or "review",
+                    item.decision or (
+                        "Already saved" if self._repeated_clusters.get(item.cluster_id) is not None
+                        else "Confirm saved person" if item.cluster_id in self._repeated_clusters
+                        else "review"
+                    ),
                     item.person_label or "",
                     str(item.representative_path),
                 ),
@@ -1785,6 +2013,13 @@ class PhotoSiftApp:
     def _selected_clusters(self) -> list[str]:
         return list(self.cluster_tree.selection())
 
+    def _attach_selected_examples(self) -> None:
+        selected = self._selected_clusters()
+        if len(selected) == 1 and not self._busy:
+            cluster = self._cluster_items.get(selected[0])
+            if cluster is not None:
+                self._show_protected_people(attach=cluster)
+
     def _protect_selected(self) -> None:
         selected = self._selected_clusters()
         if not selected:
@@ -1795,16 +2030,26 @@ class PhotoSiftApp:
             return
         store = PeopleStore(self.database_var.get().strip())
         label = self.person_label_var.get().strip() or None
+        for cluster_id in selected:
+            if cluster_id in self._repeated_clusters and self._repeated_clusters[cluster_id] is None:
+                self._show_protected_people(attach=self._cluster_items[cluster_id])
+                return
         try:
             person_ids = [
-                store.protect_clusters([cluster_id], label=label)
+                self._cluster_items[cluster_id].person_id
+                or self._repeated_clusters.get(cluster_id)
+                or store.protect_clusters(
+                    [cluster_id], run_id=self._cluster_items[cluster_id].run_id, label=label,
+                )
                 for cluster_id in selected
             ]
         except Exception as error:
             messagebox.showerror("Could not protect people", str(error))
             return
+        self._session_person_ids.update(person_ids)
         self.person_label_var.set("")
         self._refresh_clusters()
+        self._update_setup_navigation()
         self.cluster_status_var.set(
             f"Protected {len(person_ids)} selected group(s). You can continue to scan."
         )
@@ -1833,6 +2078,8 @@ class PhotoSiftApp:
         except Exception as error:
             messagebox.showerror("Could not protect clusters", str(error))
             return
+        self._session_person_ids.add(person_id)
+        self._update_setup_navigation()
         self.person_label_var.set("")
         self._refresh_clusters()
         messagebox.showinfo(
@@ -1901,6 +2148,14 @@ class PhotoSiftApp:
             (self.protect_button, 1), (self.ignore_button, 1), (self.merge_button, 2),
         ):
             button.configure(state="normal" if count >= minimum and not self._busy else "disabled")
+
+        selection = self.cluster_tree.selection()
+        cluster = self._cluster_items.get(selection[0]) if count == 1 else None
+        self._attach_examples_button.configure(
+            state="normal" if cluster and cluster.person_id is None
+            and self._repeated_clusters.get(cluster.cluster_id) is None
+            and not self._busy else "disabled"
+        )
 
     @staticmethod
     def _report_bug() -> None:
@@ -1994,9 +2249,12 @@ class PhotoSiftApp:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
         model_keys = getattr(backend, "compatible_face_model_keys", (backend.face_model_key,))
+        session_people = frozenset(self._session_person_ids)
         try:
             people = PeopleStore(database)
-            protected = any(people.load_protected_embeddings(key) for key in model_keys)
+            protected = any(
+                people.load_protected_embeddings(key, person_ids=session_people) for key in model_keys
+            )
         except Exception as error:
             messagebox.showerror("Could not load protected people", str(error))
             return
@@ -2004,7 +2262,7 @@ class PhotoSiftApp:
             self.notebook.select(0)
             messagebox.showwarning(
                 "Protect people before scanning",
-                "Choose a Reference folder and protect at least one face group for the current face settings.",
+                "Choose at least one saved person with face examples for the current settings, or add reference photos.",
                 parent=self.root,
             )
             return
@@ -2018,7 +2276,6 @@ class PhotoSiftApp:
         self._decisions.clear()
         self._restored.clear()
         self._update_restored_notice()
-        self._decided_now.clear()
         self.deletion_source.configure(values=())
         self.deletion_source.set("")
         self._update_result_actions()
@@ -2069,6 +2326,7 @@ class PhotoSiftApp:
                         pause_controller=pause_controller,
                         result_callback=self._partial_recommendation_queue.put,
                         policy=policy,
+                        protected_person_ids=session_people,
                     )
                 )
             return tuple(summaries)
@@ -2095,10 +2353,6 @@ class PhotoSiftApp:
             summary.result.root.resolve() for summary in summaries
         )
         self._refresh_cleanup_queue()
-        self._decisions = DecisionStore(self.database_var.get().strip()).load(
-            item.image for item in recommendations
-        )
-        self._restored = {path for path in self._decisions if path not in self._decided_now}
         self._update_completed_results()
         failures = tuple(failure for summary in summaries for failure in summary.result.failures)
         if failures:
@@ -2148,22 +2402,13 @@ class PhotoSiftApp:
     ) -> None:
         if not items:
             return
-        decisions = DecisionStore(self.database_var.get().strip()).load(item.image for item in items)
         for item in items:
             path = item.image.path
             prior = self._recommendations.get(str(path))
             if prior is not None:
                 self._streaming_counts[prior.category] -= 1
-                if self._decisions.pop(path, None) == "delete":
-                    self._marked_count -= 1
-                    self._marked_bytes -= prior.image.size_bytes
             self._recommendations[str(path)] = item
             self._streaming_counts[item.category] += 1
-            if path in decisions:
-                self._decisions[path] = decisions[path]
-                if decisions[path] == "delete":
-                    self._marked_count += 1
-                    self._marked_bytes += item.image.size_bytes
         self._set_result_counts(
             self._streaming_counts["important"], self._streaming_counts["review"],
             self._streaming_counts["suggested_for_deletion"],
@@ -2301,6 +2546,10 @@ class PhotoSiftApp:
         horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
         self._duplicate_highlighted = []
+        self._duplicate_keepers = {
+            item.duplicate_of for item in self._recommendations.values()
+            if item.duplicate_of is not None
+        }
         self._visible_result_count = self._insert_cleanup_rows(sorted(self._recommendations.items()))
         visible_ids = set(self.cleanup_tree.get_children())
         restored = [item_id for item_id in selected_ids if item_id in visible_ids]
@@ -2462,15 +2711,14 @@ class PhotoSiftApp:
             messagebox.showerror("Could not save decision", str(error))
             return
         self._decisions.update({item.image.path: decision for item in selected})
-        self._decided_now.update(item.image.path for item in selected)
         self._restored.difference_update(item.image.path for item in selected)
         self._render_cleanup()
         self._update_decision_summary()
 
     def _clear_cleanup_decision(self) -> None:
-        selected = self._selected_recommendations()
+        selected = [item for item in self._selected_recommendations() if item.image.path in self._decisions]
         if not selected:
-            messagebox.showwarning("Select images", "Select one or more images first.")
+            messagebox.showwarning("Select reviewed images", "Select one or more images with a decision in this scan.")
             return
         if not self._confirm_batch_decision(len(selected), "Clear decisions"):
             return
@@ -2482,6 +2730,34 @@ class PhotoSiftApp:
             return
         for item in selected:
             self._decisions.pop(item.image.path, None)
+        self._render_cleanup()
+        self._update_decision_summary()
+
+    def _restore_saved_decisions(self) -> None:
+        if self._busy:
+            return
+        try:
+            saved = DecisionStore(self.database_var.get().strip()).load(
+                item.image for item in self._recommendations.values()
+                if item.image.path not in self._decisions
+            )
+        except Exception as error:
+            messagebox.showerror("Could not restore decisions", str(error), parent=self.root)
+            return
+        if not saved:
+            messagebox.showinfo(
+                "Saved decisions", "There are no other saved decisions for these photos.",
+                parent=self.root,
+            )
+            return
+        if not messagebox.askyesno(
+            "Restore saved decisions",
+            f"Restore {len(saved):,} saved decisions, including any previous marks for removal?",
+            parent=self.root, default="no",
+        ):
+            return
+        self._decisions.update(saved)
+        self._restored.update(saved)
         self._render_cleanup()
         self._update_decision_summary()
 
@@ -2508,10 +2784,7 @@ class PhotoSiftApp:
         self._update_decision_summary()
 
     def _update_restored_notice(self) -> None:
-        count = sum(
-            item.image.path in self._restored and item.image.path in self._decisions
-            for item in self._recommendations.values()
-        )
+        count = len(self._restored.intersection(self._decisions))
         if count:
             self._restored_label.configure(
                 text=f"{count:,} decision(s) restored from earlier scans",
@@ -2920,6 +3193,16 @@ class PhotoSiftApp:
         *,
         enlarge: bool = False,
     ) -> ImageTk.PhotoImage:
+        return ImageTk.PhotoImage(self._preview_image(path, size, face_boxes, enlarge=enlarge))
+
+    @staticmethod
+    def _preview_image(
+        path: Path,
+        size: tuple[int, int],
+        face_boxes: tuple[tuple[float, float, float, float, float], ...] = (),
+        *,
+        enlarge: bool = False,
+    ) -> Image.Image:
         with Image.open(path) as source:
             if not face_boxes:
                 # Decode large JPEGs at reduced size; draft keeps at least this size.
@@ -2945,8 +3228,7 @@ class PhotoSiftApp:
                 image = ImageOps.contain(image, size, Image.Resampling.LANCZOS)
             else:
                 image.thumbnail(size, Image.Resampling.LANCZOS)
-            copy = image.copy()
-        return ImageTk.PhotoImage(copy)
+            return image
 
     def _on_cleanup_select(self, _event: object | None = None) -> None:
         self._update_gallery_selection()
@@ -2955,38 +3237,35 @@ class PhotoSiftApp:
         self._update_decision_summary()
         self._update_more_options()
 
-    @staticmethod
-    def _recommendation_tags(item: ImageRecommendation) -> tuple[str, ...]:
-        if item.duplicate_of is not None and item.category == "suggested_for_deletion":
+    def _recommendation_tags(self, item: ImageRecommendation) -> tuple[str, ...]:
+        path = item.image.path
+        bucket = bucket_for(item, self._decisions.get(path))
+        if item.duplicate_of is not None and bucket == "delete":
+            return (DUPLICATE_EXTRA_TAG,)
+        if path in self._duplicate_keepers and bucket != "delete":
             return (DUPLICATE_LINK_TAG,)
         return (item.category,)
 
     def _highlight_duplicate_links(self) -> None:
-        """Tint the rows linked to the selection in the left-hand table.
-
-        Selecting an exact duplicate highlights the copy that is being kept;
-        selecting a kept copy highlights every duplicate of it.
-        """
         tree = self.cleanup_tree
         for iid in self._duplicate_highlighted:
             item = self._recommendations.get(iid)
             if item is not None and tree.exists(iid):
                 tree.item(iid, tags=self._recommendation_tags(item))
-        self._duplicate_highlighted = []
+                tree.set(iid, "file", item.image.path.name)
+        self._duplicate_highlighted.clear()
 
-        selected = self._selected_recommendations()
-        selected_ids = {str(item.image.path) for item in selected}
-        linked = {
-            str(item.duplicate_of) for item in selected if item.duplicate_of is not None
+        groups = {
+            item.duplicate_of or item.image.path
+            for item in self._selected_recommendations()
+            if item.duplicate_of is not None or item.image.path in self._duplicate_keepers
         }
-        linked.update(
-            iid
-            for iid, other in self._recommendations.items()
-            if other.duplicate_of is not None and str(other.duplicate_of) in selected_ids
-        )
-        for iid in linked - selected_ids:
-            if iid in self._recommendations and tree.exists(iid):
-                tree.item(iid, tags=(DUPLICATE_LINK_TAG,))
+        if not groups:
+            return
+        for iid, item in self._recommendations.items():
+            if (item.duplicate_of or item.image.path) in groups and tree.exists(iid):
+                tree.item(iid, tags=(DUPLICATE_GROUP_TAG, *self._recommendation_tags(item)))
+                tree.set(iid, "file", f"> {item.image.path.name}")
                 self._duplicate_highlighted.append(iid)
 
     @staticmethod
@@ -3015,7 +3294,68 @@ class PhotoSiftApp:
         if self._cleanup_detail_text:
             messagebox.showinfo("Photo details", self._cleanup_detail_text, parent=self.root)
 
+    def _cancel_preview_request(self) -> None:
+        if self._preview_poll_job is not None:
+            self.root.after_cancel(self._preview_poll_job)
+            self._preview_poll_job = None
+        if self._preview_future is not None:
+            self._preview_future.cancel()
+            self._preview_future = None
+
+    def _close_preview_executor(self, event: tk.Event) -> None:
+        if event.widget is self.root:
+            self._cancel_preview_request()
+            self._preview_executor.shutdown(wait=False, cancel_futures=True)
+
+    def _queue_cleanup_preview(
+        self, item: ImageRecommendation, bounds: tuple[int, int],
+    ) -> None:
+        paths = [(item.image.path, item.face_boxes)]
+        labels = [self.cleanup_primary_preview]
+        captions = [f"Selected: {item.image.path.name}"]
+        if item.duplicate_of is not None:
+            paths.append((item.duplicate_of, ()))
+            labels.append(self.cleanup_duplicate_preview)
+            captions.append(f"Retained copy: {item.duplicate_of.name}")
+
+        def load() -> list[Image.Image | str]:
+            results: list[Image.Image | str] = []
+            for path, boxes in paths:
+                try:
+                    results.append(self._preview_image(path, bounds, boxes, enlarge=True))
+                except (OSError, ValueError, Image.DecompressionBombError) as error:
+                    results.append(str(error))
+            return results
+
+        future = self._preview_executor.submit(load)
+        self._preview_future = future
+        for label in labels:
+            label.configure(image="", text="Loading preview...")
+
+        def resolve() -> None:
+            self._preview_poll_job = None
+            if self._preview_future is not future:
+                return
+            if not future.done():
+                self._preview_poll_job = self.root.after(30, resolve)
+                return
+            self._preview_future = None
+            try:
+                images = future.result()
+            except Exception as error:
+                images = [str(error)] * len(labels)
+            for label, caption, image in zip(labels, captions, images):
+                if isinstance(image, str):
+                    label.configure(image="", text=f"Preview unavailable:\n{image}")
+                else:
+                    preview = ImageTk.PhotoImage(image, master=self.root)
+                    self._cleanup_preview_photos.append(preview)
+                    label.configure(image=preview, text=caption, compound="top")
+
+        self._preview_poll_job = self.root.after(30, resolve)
+
     def _show_cleanup_preview(self, _event: object | None = None) -> None:
+        self._cancel_preview_request()
         selected = self._selected_recommendations()
         if not selected:
             self._cleanup_preview_photos.clear()
@@ -3034,35 +3374,11 @@ class PhotoSiftApp:
         self.cleanup_primary_preview.place_configure(relheight=0.5 if has_duplicate else 1)
         bounds = self._preview_bounds(self._cleanup_preview_slot, halves=has_duplicate)
         self._cleanup_preview_photos.clear()
-        try:
-            primary = self._thumbnail(
-                item.image.path, bounds, item.face_boxes, enlarge=True,
-            )
-            self._cleanup_preview_photos.append(primary)
-            self.cleanup_primary_preview.configure(
-                image=primary, text=f"Selected: {item.image.path.name}", compound="top"
-            )
-        except Exception as error:
-            self.cleanup_primary_preview.configure(
-                image="", text=f"Preview unavailable:\n{error}"
-            )
-
-        if item.duplicate_of is not None:
+        if has_duplicate:
             self.cleanup_duplicate_preview.place(rely=0.5, relwidth=1, relheight=0.5)
-            try:
-                duplicate = self._thumbnail(item.duplicate_of, bounds, enlarge=True)
-                self._cleanup_preview_photos.append(duplicate)
-                self.cleanup_duplicate_preview.configure(
-                    image=duplicate,
-                    text=f"Retained copy: {item.duplicate_of.name}",
-                    compound="top",
-                )
-            except Exception as error:
-                self.cleanup_duplicate_preview.configure(
-                    image="", text=f"Retained-copy preview unavailable:\n{error}"
-                )
         else:
             self.cleanup_duplicate_preview.place_forget()
+        self._queue_cleanup_preview(item, bounds)
         decision = self._decisions.get(item.image.path, "none")
         self._cleanup_detail_text = (
             f"Recommendation: {recommendation_values(item)[0]}\n"
@@ -3105,7 +3421,7 @@ class PhotoSiftApp:
         database = self.database_var.get().strip()
 
         def create_plan() -> tuple[DeletionPlan, int]:
-            plan = build_deletion_plan(folder, database)
+            plan = build_deletion_plan(folder, database, scope=frozenset(expected))
             found = {(item.image.path, item.image.content_hash) for item in plan.items}
             if found != expected:
                 raise ValueError("Marked files changed on disk or in another session. Rescan the folder.")
@@ -3227,7 +3543,7 @@ class PhotoSiftApp:
             return
 
         def refresh() -> DeletionPlan:
-            fresh = build_deletion_plan(displayed_plan.cleanup_root, database)
+            fresh = build_deletion_plan(displayed_plan.cleanup_root, database, scope=displayed_plan.scope)
             current = {(item.image.path, item.image.content_hash) for item in fresh.items}
             if current != expected:
                 raise ValueError(

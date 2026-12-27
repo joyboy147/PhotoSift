@@ -34,6 +34,7 @@ class GuiHelperTests(unittest.TestCase):
     def test_cancellation_between_folders_is_not_reported_as_success(self) -> None:
         app = Mock()
         app._busy = False
+        app._session_person_ids = {1}
         app._cleanup_folders = [Path("first"), Path("second")]
         app._face_settings.return_value = (0.9, 16)
         backend = SimpleNamespace(face_model_key="test", capabilities=SimpleNamespace(label="CPU"))
@@ -51,6 +52,7 @@ class GuiHelperTests(unittest.TestCase):
             with self.assertRaises(OperationCancelled):
                 run(Mock(), cancel, PauseController())
         worker.assert_called_once()
+        self.assertEqual(worker.call_args.kwargs["protected_person_ids"], frozenset({1}))
 
     def test_removed_source_invalidates_open_recycle_bin_plan(self) -> None:
         app = Mock()

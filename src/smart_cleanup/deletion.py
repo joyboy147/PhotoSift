@@ -37,6 +37,7 @@ class DeletionPlanItem:
 class DeletionPlan:
     cleanup_root: Path
     items: tuple[DeletionPlanItem, ...]
+    scope: frozenset[tuple[Path, str]] | None = None
 
     @property
     def total_bytes(self) -> int:
@@ -116,11 +117,14 @@ def _latest_recommendations(
 
 
 def build_deletion_plan(
-    cleanup_folder: str | Path, database_path: str | Path
+    cleanup_folder: str | Path, database_path: str | Path,
+    *, scope: frozenset[tuple[Path, str]] | None = None,
 ) -> DeletionPlan:
     result = scan_folder(cleanup_folder, role="cleanup")
     decisions = DecisionStore(database_path)
     selected = decisions.selected_for_deletion(result.images)
+    if scope is not None:
+        selected = tuple(item for item in selected if (item.path, item.content_hash) in scope)
     selected_keys = {(item.path, item.content_hash) for item in selected}
     recommendations = _latest_recommendations(database_path, result.root)
 
@@ -221,7 +225,7 @@ def build_deletion_plan(
             )
         )
 
-    return DeletionPlan(cleanup_root=result.root, items=tuple(items))
+    return DeletionPlan(cleanup_root=result.root, items=tuple(items), scope=scope)
 
 
 def record_dry_run(plan: DeletionPlan, database_path: str | Path) -> int:
@@ -273,7 +277,7 @@ def move_plan_to_trash(
     allow_warnings: bool = False,
     trash: Callable[[str], None] | None = None,
 ) -> TrashResult:
-    fresh_plan = build_deletion_plan(plan.cleanup_root, database_path)
+    fresh_plan = build_deletion_plan(plan.cleanup_root, database_path, scope=plan.scope)
     expected = {(item.image.path, item.image.content_hash) for item in plan.items}
     current = {(item.image.path, item.image.content_hash) for item in fresh_plan.items}
     if current != expected:

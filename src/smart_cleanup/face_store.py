@@ -42,7 +42,7 @@ class FaceCache:
 
             rows = connection.execute(
                 """
-                SELECT box_x, box_y, box_width, box_height, confidence,
+                SELECT face_index, box_x, box_y, box_width, box_height, confidence,
                        embedding_dimensions, embedding
                 FROM face_observations
                 WHERE content_hash = ? AND model_key = ?
@@ -50,16 +50,22 @@ class FaceCache:
                 """,
                 (content_hash, model_key),
             ).fetchall()
-            if len(rows) != int(analysis[0]):
-                raise ValueError("face cache is incomplete")
-            return tuple(
-                FaceObservation(
-                    box=(float(row[0]), float(row[1]), float(row[2]), float(row[3])),
-                    confidence=float(row[4]),
-                    embedding=_decode_embedding(row[6], int(row[5])),
+            if len(rows) != int(analysis[0]) or any(
+                row[0] != index for index, row in enumerate(rows)
+            ):
+                return None
+            try:
+                return tuple(
+                    FaceObservation(
+                        box=(float(row[1]), float(row[2]), float(row[3]), float(row[4])),
+                        confidence=float(row[5]),
+                        embedding=_decode_embedding(row[7], int(row[6])),
+                    )
+                    for row in rows
                 )
-                for row in rows
-            )
+
+            except (ValueError, TypeError, struct.error):
+                return None
 
     def save(
         self,
@@ -82,9 +88,9 @@ class FaceCache:
             connection.execute(
                 """
                 DELETE FROM face_observations
-                WHERE content_hash = ? AND model_key = ?
+                WHERE content_hash = ? AND model_key = ? AND face_index >= ?
                 """,
-                (content_hash, model_key),
+                (content_hash, model_key, len(observations)),
             )
             connection.executemany(
                 """
@@ -93,6 +99,11 @@ class FaceCache:
                     box_x, box_y, box_width, box_height, confidence,
                     embedding_dimensions, embedding
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(content_hash, model_key, face_index) DO UPDATE SET
+                    box_x=excluded.box_x, box_y=excluded.box_y,
+                    box_width=excluded.box_width, box_height=excluded.box_height,
+                    confidence=excluded.confidence,
+                    embedding_dimensions=excluded.embedding_dimensions, embedding=excluded.embedding
                 """,
                 (
                     (

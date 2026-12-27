@@ -115,7 +115,13 @@ class OpenCvCpuBackend:
     @property
     def compatible_face_model_keys(self) -> tuple[str, ...]:
         keys = getattr(self.face_engine, "compatible_model_keys", None)
-        return tuple(keys) if keys is not None else (self.face_model_key,)
+        if keys is None:
+            return (self.face_model_key,)
+        # The unversioned key includes protected examples from all OpenCV versions.
+        return tuple(
+            key for key in keys
+            if not (";opencv=" in key and key.partition(";opencv=")[0] in keys)
+        )
 
     @property
     def content_model_key(self) -> str | None:
@@ -222,6 +228,15 @@ class AutomaticFallbackBackend:
     @property
     def content_model_key(self) -> str | None:
         return self._content_model_key
+
+    @property
+    def face_cache_key(self) -> str:
+        return f"automatic:{self._active.capabilities.backend_id}:{self._active.face_model_key}"
+
+    @property
+    def content_cache_key(self) -> str | None:
+        key = self._active.content_model_key
+        return None if key is None else f"automatic:{self._active.capabilities.backend_id}:{key}"
 
     def _call(self, method: str, *args: Any) -> Any:
         try:

@@ -21,6 +21,60 @@ class FakeEngine:
 
 
 class PeopleStoreTests(unittest.TestCase):
+    def test_rename_and_merge_keep_examples_and_reference_links(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            Image.new("RGB", (32, 32), "red").save(root / "one.jpg")
+            Image.new("RGB", (32, 32), "blue").save(root / "two.jpg")
+            database = root / "state.sqlite3"
+            engine = FakeEngine()
+            run = enroll_reference_folder(root, database, engine).enrollment_run_id
+            store = PeopleStore(database)
+            keep = store.protect_clusters(["person-001"], run_id=run, label="Original")
+            other = store.protect_clusters(["person-002"], run_id=run, label="Extra")
+            store.rename_person(keep, "  Dad  ")
+            with self.assertRaisesRegex(ValueError, "no longer exists"):
+                store.merge_people(keep, other + 100)
+            self.assertEqual(len(store.list_protected_people()), 2)
+
+            store.merge_people(keep, other)
+
+            person, = store.list_protected_people()
+            self.assertEqual((person.person_id, person.label, person.example_count), (keep, "Dad", 2))
+            self.assertEqual({group.person_id for group in store.list_clusters(run)}, {keep})
+            self.assertEqual(len(store.load_protected_embeddings(
+                engine.model_key, person_ids=frozenset({keep})
+            )[f"Dad [person-{keep:03d}]"]), 2)
+            self.assertFalse(store.load_protected_embeddings(person_ids=frozenset({other})))
+
+    def test_repeated_reference_photo_reuses_saved_person(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, repeat = root / "first", root / "repeat"
+            first.mkdir()
+            repeat.mkdir()
+            photo = first / "one.jpg"
+            Image.new("RGB", (32, 32), "red").save(photo)
+            (repeat / "one-renamed.jpg").write_bytes(photo.read_bytes())
+            db = root / "state.sqlite3"
+            store = PeopleStore(db)
+            original = enroll_reference_folder(first, db, FakeEngine())
+            person = store.protect_clusters(["person-001"], run_id=original.enrollment_run_id)
+            again = enroll_reference_folder(repeat, db, FakeEngine())
+            self.assertEqual(store.repeated_clusters(again.enrollment_run_id), {"person-001": person})
+            self.assertEqual(store.protect_clusters(["person-001"], run_id=again.enrollment_run_id), person)
+            self.assertEqual(len(store.list_protected_people()), 1)
+            self.assertEqual(store.list_protected_people()[0].example_count, 1)
+
+            Image.new("RGB", (34, 34), "red").save(repeat / "one-new.jpg")
+            mixed = enroll_reference_folder(repeat, db, FakeEngine())
+            self.assertEqual(store.repeated_clusters(mixed.enrollment_run_id), {"person-001": None})
+            with self.assertRaisesRegex(ValueError, "already saved"):
+                store.protect_clusters(["person-001"], run_id=mixed.enrollment_run_id)
+            store.protect_clusters(["person-001"], run_id=mixed.enrollment_run_id, person_id=person)
+            self.assertEqual(len(store.list_protected_people()), 1)
+            self.assertEqual(store.list_protected_people()[0].example_count, 2)
+
     def test_protect_merge_and_ignore_clusters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

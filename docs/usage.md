@@ -2,9 +2,18 @@
 
 ## Protect people first
 
-Choose a **Reference folder** with examples of people you want to protect, then
-select **Find people**. Confirm at least one face group with **Protect selected**.
-Use **Merge selected** when several groups show the same person.
+Open **Choose people to protect** and check the saved people you want to
+protect for this session. Your selection applies to all folders you scan
+until you change it or close PhotoSift.
+
+Use **Add reference photos** to choose a folder, then select **Find people**.
+**Protect selected** saves a new person. **Add to saved person** lets you
+confirm that the detected faces belong to someone already saved. PhotoSift
+can suggest a match when it finds a clear one. Cleanup scans never add
+examples automatically. Use **Remove saved person** in the picker to remove
+their saved protection, or uncheck them to leave them out of this session. Use **Rename** to change a
+saved label. Under **More options → Merge saved people**, compare the face
+examples and choose which profile and name to keep.
 
 ## Scan and review photos
 
