@@ -375,7 +375,16 @@ def analyse_cleanup_folder(
                 policy.text_cleanup and not observations and not lighting_reasons
                 and content_signals.text_region_count >= 3
                 and content_signals.text_area_ratio >= 0.06
-                and content_signals.mean_text_score >= 0.85
+                and (
+                    content_signals.mean_text_score >= 0.85
+                    # A page full of handwriting scores lower per line than
+                    # print, so the amount of text stands in for confidence.
+                    or (
+                        content_signals.text_region_count >= 12
+                        and content_signals.text_area_ratio >= 0.12
+                        and content_signals.mean_text_score >= 0.78
+                    )
+                )
             )
             category = "suggested_for_deletion" if folder_rule_applies else "review"
             reasons = (
@@ -392,7 +401,12 @@ def analyse_cleanup_folder(
                 elif lighting_reasons:
                     explanation = "Folder text cleanup: text evidence is too weak for difficult lighting"
                 else:
-                    explanation = "Folder text cleanup: text evidence did not meet the cutoff"
+                    explanation = (
+                        "Folder text cleanup: text evidence did not meet the cutoff "
+                        f"({content_signals.text_region_count} text lines, "
+                        f"{content_signals.text_area_ratio:.0%} of the image, "
+                        f"confidence {content_signals.mean_text_score:.2f})"
+                    )
                 reasons = (explanation, *reasons)
             if not folder_rule_applies:
                 reasons += lighting_reasons

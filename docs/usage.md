@@ -109,3 +109,12 @@ uv run photosift benchmark /path/to/photos --workers 4 --iterations 3
 Pass `--database /path/to/photosift.sqlite3` to use a custom local database and
 `--json` where supported for machine-readable output. Run
 `uv run photosift --help` for the complete command reference.
+
+## Protected people and match strictness
+
+**Protected people...** on the first tab lists everyone saved by any earlier
+search, with face examples, and lets you stop protecting someone. If relatives
+are matched as a protected person, check those examples first, then raise
+**Settings > Advanced > Match strictness** (default 0.45) and analyze again.
+A higher value can also miss real matches, and those photos go to Review.
+Strictness applies to the current session only.

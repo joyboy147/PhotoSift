@@ -205,6 +205,11 @@ def _create_custom_theme(style: ttk.Style, theme: str) -> None:
             foreground=[("disabled", p["disabled_fg"])],
             indicatorcolor=[("selected", p["accent"]), ("!selected", p["field"])],
         )
+    style.map(
+        "Toolbutton",
+        background=[("selected", p["accent"]), ("active", p["field"])],
+        foreground=[("selected", p["accent_fg"])],
+    )
     style.configure("TNotebook", background=p["bg"], bordercolor=p["border"])
     style.configure(
         "TNotebook.Tab", background=p["surface"], foreground=p["fg_muted"], padding=(12, 5)
@@ -266,6 +271,7 @@ def _tk_option_defaults(theme: str) -> dict[str, str]:
         "*selectBackground": p["accent"],
         "*selectForeground": p["accent_fg"],
         "*disabledForeground": p["disabled_fg"],
+        "*Menu.selectColor": p["fg"],
         "*Dialog.msg.background": p["bg"],
         "*Dialog.msg.foreground": p["fg"],
         "*Entry.background": entry_bg,

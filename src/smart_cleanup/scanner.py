@@ -69,6 +69,32 @@ def require_unchanged_image(image: ImageRecord) -> None:
         raise ValueError("image content changed after discovery")
 
 
+def describe_unreadable(path: Path) -> str:
+    """Explain, in plain words, why a file with an image extension cannot be opened."""
+    try:
+        with path.open("rb") as source:
+            head = source.read(512)
+    except OSError as error:
+        return error.strerror or "the file could not be read"
+    if not head:
+        return "the file is empty (0 bytes); it was probably not copied completely"
+    if not head.strip(b"\0"):
+        return "the file contains only blank data; it is damaged or was not copied completely"
+    if head[4:8] == b"ftyp":
+        return "this is a HEIC/AVIF photo or a video, not the format its name says (not supported)"
+    for signature, kind in (
+        (b"%PDF", "a PDF document"),
+        (b"PK\x03\x04", "a ZIP or Office document"),
+        (b"\xd0\xcf\x11\xe0", "an old Office document"),
+        (b"GIF8", "a GIF image"),
+    ):
+        if head.startswith(signature):
+            return f"this is actually {kind} with the wrong file extension"
+    if head.lstrip().lower().startswith((b"<!doctype", b"<html")):
+        return "this is a saved web page, not an image (the download probably failed)"
+    return "not a valid image; the file is damaged or in an unsupported format"
+
+
 def inspect_image(path: Path, root: Path, role: FolderRole) -> ImageRecord:
     identity = _file_identity(path.lstat())
     with path.open("rb") as source:
@@ -196,7 +222,11 @@ def scan_folder(
                     failures.append(
                         ScanFailure(
                             path=path.resolve(),
-                            reason=str(error) or type(error).__name__,
+                            reason=(
+                                describe_unreadable(path)
+                                if isinstance(error, UnidentifiedImageError)
+                                else str(error) or type(error).__name__
+                            ),
                         )
                     )
                 completed += 1

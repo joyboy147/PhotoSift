@@ -58,6 +58,7 @@ from smart_cleanup.segregation import (
     SegregationResult,
     bucket_for,
     external_destination_overlaps_source,
+    review_group,
     segregate_recommendations,
 )
 from smart_cleanup.theme import (
@@ -153,6 +154,13 @@ def folder_display_name(value: str) -> str:
 
 
 
+DEFAULT_MATCH_STRICTNESS = 0.45
+PROTECTED_FILTER = "Protected person"
+REVIEW_GROUP_FILTERS = {
+    "Review: likely remove": "likely-remove",
+    "Review: unsure": "unsure",
+    "Review: likely keep": "likely-keep",
+}
 DUPLICATE_LINK_TAG = "duplicate_link"
 DECISION_LABELS = {"keep": "Keep", "review": "Send to Review", "delete": "Marked for removal"}
 
@@ -229,6 +237,7 @@ class PhotoSiftApp:
         self.deletion_for_duplicates_var = tk.BooleanVar(value=True)
         self.face_threshold_var = tk.DoubleVar(value=DEFAULT_FACE_CONFIDENCE)
         self.min_face_size_var = tk.IntVar(value=16)
+        self.match_threshold_var = tk.DoubleVar(value=DEFAULT_MATCH_STRICTNESS)
         self.theme_var = tk.StringVar(value=label_for(DARK))
         self.execution_mode_var = tk.StringVar(value="Automatic")
         self._work_queue: queue.Queue[tuple[bool, Any, Callable[[Any], None]]] = queue.Queue()
@@ -430,6 +439,7 @@ class PhotoSiftApp:
                 background=colours["background"], foreground=colours["foreground"],
                 activebackground=colours["selectbackground"],
                 activeforeground=colours["selectforeground"],
+                selectcolor=colours["foreground"],
             )
 
     @staticmethod
@@ -640,6 +650,9 @@ class PhotoSiftApp:
         self.enroll_button = ttk.Button(
             controls, text="Find people", command=self._start_enrollment,
         )
+        ttk.Button(
+            controls, text="Protected people...", command=self._show_protected_people,
+        ).pack(side="left", padx=(8, 0))
         self.continue_to_scan = ttk.Button(
             controls, text="Continue to scan", command=self._continue_to_scan,
         )
@@ -729,6 +742,90 @@ class PhotoSiftApp:
         )
         body.pack(fill="both", expand=True)
 
+    def _show_protected_people(self) -> None:
+        """List everyone protected, including people saved by earlier searches."""
+        if self._busy:
+            return
+        store = PeopleStore(self.database_var.get().strip())
+        dialog = tk.Toplevel(self.root)
+        style_toplevel(dialog)
+        dialog.title("Protected people")
+        self._size_dialog(dialog, 720, 520)
+        dialog.transient(self.root)
+        dialog.grab_set()
+        footer = ttk.Frame(dialog, padding=8)
+        footer.pack(side="bottom", fill="x")
+        ttk.Button(footer, text="Close", command=dialog.destroy).pack(side="right")
+        body = self._scrollable_dialog_body(dialog)
+        photos: list[ImageTk.PhotoImage] = []
+        dialog._photos = photos  # type: ignore[attr-defined]
+
+        def refresh() -> None:
+            for widget in body.winfo_children():
+                widget.destroy()
+            photos.clear()
+            people = store.list_protected_people()
+            ttk.Label(
+                body,
+                text=(
+                    "Everyone listed here is protected in every scan. Remove anyone you "
+                    "do not recognize, or whose examples show a different person, then "
+                    "analyze again."
+                    if people else "Nobody is protected yet."
+                ),
+                wraplength=620, justify="left",
+            ).pack(anchor="w", pady=(0, 8))
+            for person in people:
+                name = f"person-{person.person_id:03d}"
+                if person.label:
+                    name = f"{person.label} [{name}]"
+                box = ttk.LabelFrame(
+                    body, text=f"{name} - {person.example_count} face example(s)", padding=6,
+                )
+                box.pack(fill="x", pady=(0, 8))
+                faces = ttk.Frame(box)
+                faces.pack(fill="x")
+                for index, (path, face) in enumerate(store.person_face_examples(person.person_id)):
+                    cell: dict[str, Any] = {"padding": 3}
+                    try:
+                        photo = self._face_crop(path, face)
+                    except (OSError, ValueError, tk.TclError):
+                        # Say which photo is gone instead of leaving a blank row.
+                        cell["text"] = f"Photo not found:\n{path.name}"
+                    else:
+                        photos.append(photo)
+                        cell["image"] = photo
+                    ttk.Label(faces, **cell).grid(row=index // 6, column=index % 6, padx=3, pady=3)
+
+                def remove(person_id: int = person.person_id, shown: str = name) -> None:
+                    if not messagebox.askyesno(
+                        "Stop protecting", f"Stop protecting {shown}? No photos are deleted.",
+                        parent=dialog, default="no",
+                    ):
+                        return
+                    store.remove_person(person_id)
+                    refresh()
+                    self._refresh_clusters()
+
+                ttk.Button(box, text="Remove protection", command=remove).pack(anchor="e")
+
+        refresh()
+
+    @staticmethod
+    def _face_crop(path: Path, face: tuple[float, float, float, float]) -> ImageTk.PhotoImage:
+        x, y, width, height = face
+        with Image.open(path) as source:
+            # Face boxes come from OpenCV, which already applies EXIF rotation.
+            source = ImageOps.exif_transpose(source)
+            pad = round(max(width, height) * 0.15)
+            crop = source.crop((
+                max(0, int(x) - pad), max(0, int(y) - pad),
+                min(source.width, round(x + width) + pad),
+                min(source.height, round(y + height) + pad),
+            ))
+            crop.thumbnail((80, 80), Image.Resampling.LANCZOS)
+            return ImageTk.PhotoImage(crop.convert("RGB"))
+
     def _select_all_clusters(self) -> None:
         self.cluster_tree.selection_set(self.cluster_tree.get_children())
         self.cluster_tree.focus_set()
@@ -744,6 +841,8 @@ class PhotoSiftApp:
         controls.pack(fill="x")
 
         def fit_scan_header(event: tk.Event) -> None:
+            if not controls.winfo_manager():
+                return
             if event.height < 540:
                 intro.pack_forget()
                 summary_row.pack_forget()
@@ -795,6 +894,17 @@ class PhotoSiftApp:
             "On: suggest removal for images that look like shared graphics, such as memes and "
             "quote cards. Off: stop this rule. Other scan options still apply.",
         )
+        self._text_cleanup_tip = ToolTip(
+            self._scan_rule_buttons[0],
+            "On: also suggest removing photos of text, such as notes, pages, slides and "
+            "receipts. Turn it on only for folders where you no longer need them. "
+            "Off: they stay in Needs a decision.",
+        )
+        self._exact_copies_tip = ToolTip(
+            self._scan_rule_buttons[2],
+            "On: suggest removing extra files that are byte-for-byte identical. One copy "
+            "is always kept.",
+        )
         self._wrap_controls(options_row)
         self._scan_options_note = ttk.Label(
             self._scan_options,
@@ -808,6 +918,7 @@ class PhotoSiftApp:
         controls.columnconfigure(0, weight=1)
 
         self._scan_controls = controls
+        self._scan_intro = intro
         self._scan_progress_slot = ttk.Frame(tab)
         self._scan_results = ttk.Frame(tab)
         summary_row = ttk.Frame(self._scan_results)
@@ -830,9 +941,9 @@ class PhotoSiftApp:
             self._result_counts[category] = (count, label)
             ttk.Radiobutton(
                 categories, textvariable=count, variable=self.category_filter_var,
-                value=category, command=self._render_cleanup, style="Toolbutton",
+                value=category, command=self._apply_filters, style="Toolbutton",
             ).pack(side="left", padx=(0, 6))
-        ttk.Label(filter_row, text="Visual type").pack(side="left")
+        ttk.Label(filter_row, text="Show only").pack(side="left")
         visual_filter = ttk.Combobox(
             filter_row,
             textvariable=self.visual_filter_var,
@@ -842,12 +953,23 @@ class PhotoSiftApp:
                 "Document-like",
                 "Forwarded graphic",
                 "Uncertain",
+                PROTECTED_FILTER,
+                *REVIEW_GROUP_FILTERS,
             ),
             state="readonly",
-            width=19,
+            width=21,
         )
         visual_filter.pack(side="left", padx=8)
-        visual_filter.bind("<<ComboboxSelected>>", lambda _event: self._render_cleanup())
+        visual_filter.bind("<<ComboboxSelected>>", lambda _event: self._apply_filters())
+
+        # Shown only while something is hidden, so a filtered list is obvious.
+        self._filter_notice = ttk.Frame(self._scan_results)
+        self._filter_notice_label = ttk.Label(self._filter_notice, style="Warning.TLabel")
+        self._filter_notice_label.pack(side="left")
+        ttk.Button(
+            self._filter_notice, text="Show all photos", command=self._clear_filters,
+        ).pack(side="left", padx=(8, 0))
+        self._filter_row = filter_row
 
         body = ttk.Panedwindow(self._scan_results, orient="horizontal")
         table_frame = ttk.Frame(body)
@@ -943,6 +1065,10 @@ class PhotoSiftApp:
         self._gallery_nav = ttk.Frame(self._gallery)
         self._gallery_nav.pack(side="bottom", fill="x")
         self._gallery_tiles.pack(fill="both", expand=True)
+        # Tile size follows the window, never the other way round.
+        self._gallery_tiles.grid_propagate(False)
+        self._gallery_tile_size = (96, 64)
+        self._bind_preview_resize(self._gallery_tiles, self._resize_gallery)
         self._gallery_previous = ttk.Button(
             self._gallery_nav, text="Previous", command=lambda: self._turn_gallery_page(-1),
         )
@@ -1037,7 +1163,7 @@ class PhotoSiftApp:
         self.review_menu.add_separator()
         self.review_menu.add_command(label="Select all filtered (0)", command=self._select_visible_batch)
         self.review_menu.add_checkbutton(
-            label="Show only undecided", variable=self.unmarked_only_var, command=self._render_cleanup,
+            label="Show only undecided", variable=self.unmarked_only_var, command=self._apply_filters,
         )
         self.review_menu.add_command(
             label="Review possible memes and quotes", command=self._review_likely_forwards,
@@ -1049,7 +1175,17 @@ class PhotoSiftApp:
     def _review_likely_forwards(self) -> None:
         self.category_filter_var.set("Review")
         self.visual_filter_var.set("Forwarded graphic")
+        self._apply_filters()
+
+    def _apply_filters(self) -> None:
+        self._gallery_page = 0
         self._render_cleanup()
+
+    def _clear_filters(self) -> None:
+        self.category_filter_var.set("All")
+        self.visual_filter_var.set("All")
+        self.unmarked_only_var.set(False)
+        self._apply_filters()
 
     def _build_organize_tab(self, tab: ttk.Frame) -> None:
         ttk.Label(
@@ -1198,6 +1334,16 @@ class PhotoSiftApp:
             text="Lower values may find more faces but can also introduce false detections.",
             style="Status.TLabel",
         ).grid(row=1, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        ttk.Label(advanced, text="Match strictness").grid(row=2, column=0, sticky="w", pady=(8, 0))
+        ttk.Spinbox(
+            advanced, from_=0.36, to=0.80, increment=0.01,
+            textvariable=self.match_threshold_var, width=8,
+        ).grid(row=2, column=1, sticky="w", padx=10, pady=(8, 0))
+        ttk.Label(
+            advanced,
+            text="Raise this (try 0.55) if relatives are matched as a protected person.",
+            style="Status.TLabel",
+        ).grid(row=3, column=0, columnspan=4, sticky="w", pady=(6, 0))
 
     @staticmethod
     def _set_review_sash(body: ttk.Panedwindow, tab: ttk.Frame) -> None:
@@ -1373,6 +1519,13 @@ class PhotoSiftApp:
         if not 10 <= min_size <= 200:
             raise ValueError("minimum face size must be between 10 and 200 pixels")
         return threshold, min_size
+
+    def _match_threshold(self) -> float:
+        try:
+            value = float(self.match_threshold_var.get())
+        except (tk.TclError, ValueError):
+            return DEFAULT_MATCH_STRICTNESS
+        return min(0.80, max(0.36, value))
 
     def _execution_mode(self) -> str:
         return self.execution_mode_var.get().strip().lower()
@@ -1629,22 +1782,15 @@ class PhotoSiftApp:
             examples = PeopleStore(self.database_var.get().strip()).cluster_face_examples(item)
         except (OSError, sqlite3.Error):
             examples = ()
-        for path, (x, y, width, height) in examples:
+        for index, (path, face) in enumerate(examples):
             try:
-                with Image.open(path) as source:
-                    source = ImageOps.exif_transpose(source)
-                    pad = round(max(width, height) * 0.15)
-                    crop = source.crop((
-                        max(0, int(x) - pad), max(0, int(y) - pad),
-                        min(source.width, round(x + width) + pad),
-                        min(source.height, round(y + height) + pad),
-                    ))
-                    crop.thumbnail((80, 80), Image.Resampling.LANCZOS)
-                    photo = ImageTk.PhotoImage(crop.convert("RGB"))
-                self._cluster_preview_photos.append(photo)
-                ttk.Label(self.cluster_examples, image=photo).pack(side="left", padx=3)
+                photo = self._face_crop(path, face)
             except (OSError, ValueError, tk.TclError):
                 continue
+            self._cluster_preview_photos.append(photo)
+            ttk.Label(self.cluster_examples, image=photo).grid(
+                row=index // 4, column=index % 4, padx=3, pady=2,
+            )
         self._resize_cluster_preview()
 
     def _resize_cluster_preview(self) -> None:
@@ -1778,6 +1924,7 @@ class PhotoSiftApp:
             return
         self._progress_backend_var.set(f"Active backend: {backend.capabilities.label}")
         self._recommendations.clear()
+        self._clear_filters()
         self._gallery_rendered = None
         self._set_result_counts(0, 0, 0)
         self._decisions.clear()
@@ -1790,6 +1937,8 @@ class PhotoSiftApp:
         self._scan_options_note.pack_forget()
         self._cleanup_base_status = f"Analyzing {len(folders)} queued folder(s)..."
         self.cleanup_status_var.set(self._cleanup_base_status)
+
+        match_threshold = self._match_threshold()
 
         def analyse_queue(progress, cancel_event, pause_controller):
             summaries: list[CleanupSummary] = []
@@ -1823,6 +1972,7 @@ class PhotoSiftApp:
                         face_engine,
                         content_engine=content_engine,
                         backend=backend,
+                        match_threshold=match_threshold,
                         progress=folder_progress,
                         cancel_event=cancel_event,
                         pause_controller=pause_controller,
@@ -1893,7 +2043,8 @@ class PhotoSiftApp:
         )
         self._set_result_counts(important, review, deletion)
         self._cleanup_base_status = (
-            f"{len(recommendations):,} photos across {len(sources)} folders"
+            f"{len(recommendations):,} photos across {len(sources)} "
+            f"{'folder' if len(sources) == 1 else 'folders'}"
             f"  |  {format_bytes(deletion_bytes)} suggested for removal"
         )
         self.cleanup_status_var.set(self._cleanup_base_status)
@@ -1938,6 +2089,13 @@ class PhotoSiftApp:
         else:
             self._gallery.grid_remove()
             self.cleanup_tree.focus_set()
+        # Photo view gives the folder and scan setup area to the pictures.
+        if visible:
+            self._scan_intro.pack_forget()
+            self._scan_controls.pack_forget()
+        else:
+            self._scan_controls.pack(before=self._scan_results, fill="x")
+            self._scan_intro.pack(before=self._scan_controls, fill="x", anchor="w", pady=(2, 10))
         self._gallery_toggle.configure(text="Show list" if visible else "Show photos")
 
     def _turn_gallery_page(self, offset: int) -> None:
@@ -1947,6 +2105,17 @@ class PhotoSiftApp:
     def _schedule_gallery(self) -> None:
         if self._gallery_visible.get() and self._gallery_job is None:
             self._gallery_job = self.root.after(120, self._render_gallery)
+
+    def _resize_gallery(self) -> None:
+        size = (
+            max(96, self._gallery_tiles.winfo_width() // 2 - 24),
+            # Leave room in each tile for the file name and recommendation.
+            max(64, self._gallery_tiles.winfo_height() // 2 - 64),
+        )
+        if size != self._gallery_tile_size:
+            self._gallery_tile_size = size
+            self._gallery_rendered = None
+            self._render_gallery()
 
     def _render_gallery(self) -> None:
         if self._gallery_job is not None:
@@ -1985,7 +2154,7 @@ class PhotoSiftApp:
                 width=20,
             )
             try:
-                photo = self._thumbnail(item.image.path, (96, 64))
+                photo = self._thumbnail(item.image.path, self._gallery_tile_size)
                 self._gallery_images.append(photo)
                 button.configure(image=photo)
             except (OSError, ValueError, tk.TclError):
@@ -2018,6 +2187,8 @@ class PhotoSiftApp:
         if self._recommendations:
             self._scan_results.pack(fill="both", expand=True)
         else:
+            if self._gallery_visible.get() is True:
+                self._toggle_gallery()
             self._scan_results.pack_forget()
         if added is not None:
             self._insert_cleanup_rows((str(item.image.path), item) for item in added)
@@ -2046,6 +2217,18 @@ class PhotoSiftApp:
     def _update_filtered_count(self) -> None:
         count = len(self.cleanup_tree.get_children())
         self.review_menu.entryconfigure(3, label=f"Select all filtered ({count:,})")
+        filtered = (
+            self.category_filter_var.get() != "All"
+            or self.visual_filter_var.get() != "All"
+            or self.unmarked_only_var.get()
+        )
+        if filtered and self._recommendations:
+            self._filter_notice_label.configure(
+                text=f"Filtered: showing {count:,} of {len(self._recommendations):,} photos",
+            )
+            self._filter_notice.pack(after=self._filter_row, fill="x", pady=(4, 0))
+        else:
+            self._filter_notice.pack_forget()
 
     def _update_review_menu(self) -> None:
         selected = bool(self.cleanup_tree.selection())
@@ -2070,6 +2253,8 @@ class PhotoSiftApp:
             "Forwarded graphic": "forwarded_graphic",
             "Uncertain": "uncertain",
         }.get(self.visual_filter_var.get(), "all")
+        protected_only = self.visual_filter_var.get() == PROTECTED_FILTER
+        wanted_group = REVIEW_GROUP_FILTERS.get(self.visual_filter_var.get())
         for path, item in rows:
             if self.cleanup_tree.exists(path):
                 continue
@@ -2078,6 +2263,12 @@ class PhotoSiftApp:
             if selected_filter != "all" and item.category != selected_filter:
                 continue
             if selected_visual != "all" and item.visual_type != selected_visual:
+                continue
+            if protected_only and not (item.best_match and item.best_match.is_confident):
+                continue
+            if wanted_group and (
+                item.category != "review" or review_group(item) != wanted_group
+            ):
                 continue
             values = recommendation_values(item)
             decision = self._decisions.get(item.image.path, "")
@@ -2229,6 +2420,12 @@ class PhotoSiftApp:
             for column, label in enumerate((bucket, f"{explicit:,}", f"{suggested:,}")):
                 ttk.Label(breakdown, text=label).grid(row=row, column=column, sticky="w")
 
+        review_subfolders_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            frame, variable=review_subfolders_var,
+            text="Split review into likely-remove, unsure and likely-keep folders",
+        ).pack(anchor="w", pady=(0, 12))
+
         ttk.Label(
             frame,
             text="Where should the folders go?",
@@ -2347,6 +2544,7 @@ class PhotoSiftApp:
                     )
                     return
             visual_subfolders = visual_subfolders_var.get()
+            review_subfolders = review_subfolders_var.get()
             if mode == "move":
                 unreviewed = sum(item.image.path not in decisions for item in recommendations)
                 sources = "\n".join(str(root) for root in roots)
@@ -2392,6 +2590,7 @@ class PhotoSiftApp:
                             destination_root=destination or None,
                             source_prefix=label if len(roots) > 1 else None,
                             visual_subfolders=visual_subfolders,
+                            review_subfolders=review_subfolders,
                             progress=progress,
                             cancel_event=cancel_event,
                             pause_controller=pause_controller,
@@ -2470,6 +2669,8 @@ class PhotoSiftApp:
         else:
             messagebox.showinfo("Organization completed", message)
         if result.mode == "move":
+            self._completed_cleanup_folders.clear()
+            self._refresh_cleanup_queue()
             self._recommendations.clear()
             self._decisions.clear()
             self.deletion_source.configure(values=())
@@ -2513,6 +2714,9 @@ class PhotoSiftApp:
         enlarge: bool = False,
     ) -> ImageTk.PhotoImage:
         with Image.open(path) as source:
+            if not face_boxes:
+                # Decode large JPEGs at reduced size; draft keeps at least this size.
+                source.draft("RGB", (max(size), max(size)))
             image = ImageOps.exif_transpose(source).convert("RGB")
             if face_boxes:
                 draw = ImageDraw.Draw(image)

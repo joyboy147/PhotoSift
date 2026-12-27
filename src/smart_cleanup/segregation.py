@@ -51,6 +51,27 @@ def bucket_for(
     return "review"
 
 
+REVIEW_GROUPS = ("likely-remove", "unsure", "likely-keep")
+
+
+def review_group(recommendation: ImageRecommendation) -> str:
+    """Split Review by how likely a photo is to be clutter.
+
+    This only orders the manual review; it never suggests removal by itself.
+    """
+    uncertain_reasons = ("Analysis was incomplete", "Low-light", "Backlit")
+    if any(
+        marker in reason
+        for reason in recommendation.reasons
+        for marker in uncertain_reasons
+    ):
+        return "unsure"
+    has_text_layout = recommendation.visual_type in {"document_like", "forwarded_graphic"}
+    if recommendation.face_count:
+        return "unsure" if has_text_layout else "likely-keep"
+    return "likely-remove" if has_text_layout else "unsure"
+
+
 def _available_destination(
     requested: Path, content_hash: str, mode: SegregationMode
 ) -> tuple[Path | None, str | None]:
@@ -151,6 +172,7 @@ def segregate_recommendations(
     destination_root: str | Path | None = None,
     source_prefix: str | None = None,
     visual_subfolders: bool = False,
+    review_subfolders: bool = False,
     progress: ProgressCallback | None = None,
     cancel_event: threading.Event | None = None,
     pause_controller: PauseController | None = None,
@@ -261,11 +283,11 @@ def segregate_recommendations(
                 folder_anchor = output_root
                 base_bucket = _choose_bucket_folder(output_root / bucket)
                 relative_output = Path(source_prefix) / relative if source_prefix else relative
-            bucket_folder = (
-                base_bucket / VISUAL_FOLDER_NAMES[recommendation.visual_type]
-                if visual_subfolders
-                else base_bucket
-            )
+            bucket_folder = base_bucket
+            if review_subfolders and bucket == "review":
+                bucket_folder /= review_group(recommendation)
+            if visual_subfolders:
+                bucket_folder /= VISUAL_FOLDER_NAMES[recommendation.visual_type]
             requested = bucket_folder / relative_output
             if layout == "external":
                 folder_anchor.mkdir(parents=True, exist_ok=True)

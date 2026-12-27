@@ -34,10 +34,25 @@ an irrelevant forwarded article can have the same appearance. The product
 leaves the choice to the user. The `delete` folder is a sorting bucket, and
 the Recycle Bin requires a separate safety audit.
 
+## Folder text cleanup
+
+With **Text cleanup** on, a document-like photo with no detected face and normal
+lighting moves to Deletion when it has at least 3 text lines, text over 6% of
+the image and confidence 0.85 or higher. A dense page (12+ lines, 12%+ of the
+image) needs only 0.78, because handwriting scores lower than print. This lower
+cutoff has only been reasoned from a tester's report, not measured on their
+photos. Review reasons show the three numbers so cutoffs can be checked.
+
+## Review groups
+
+**Show only** and organizing can split Review into *likely remove* (text layout,
+no face), *likely keep* (a face, no text layout) and *unsure* (everything else,
+including low light and failed analysis). The groups only order manual review.
+
 ## Large-folder workflow
 
 Filter by visual type and inspect the results before applying a batch decision.
-`Review likely forwards` opens the Review group for forwarded-looking graphics.
+`Review possible memes and quotes` opens the Review group for forwarded-looking graphics.
 Clear quote cards and memes can go to Deletion directly. Newspaper clippings
 with page-like layouts may stay in Review because appearance does not show
 whether the clipping was forwarded or saved deliberately.
