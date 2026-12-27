@@ -16,7 +16,7 @@ from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
 from smart_cleanup.lighting import LightingSignals, analyse_lighting
 from smart_cleanup.models import ImageRecord, ScanResult
 from smart_cleanup.people_store import PeopleStore
-from smart_cleanup.scanner import scan_folder
+from smart_cleanup.scanner import require_unchanged_image, scan_folder
 from smart_cleanup.content import (
     ContentEngine,
     ContentSignals,
@@ -216,6 +216,7 @@ def analyse_cleanup_folder(
     cached_images = 0
     analysis_failures = 0
     recommendations: list[ImageRecommendation] = []
+    changed_paths: set[Path] = set()
 
     total_bytes = sum(image.size_bytes for image in result.images)
     processed_bytes = 0
@@ -235,37 +236,38 @@ def analyse_cleanup_folder(
         decoded_image = None
         started = time.perf_counter()
         try:
-            decoded_image = active_backend.decode(image.path)
+            require_unchanged_image(image)
+        except (OSError, ValueError) as error:
+            changed_paths.add(image.path)
+            analysis_errors.append(f"Image could not be rechecked: {error}")
+        try:
+            if image.path not in changed_paths:
+                decoded_image = active_backend.decode(image.path)
         except Exception as error:
             analysis_errors.append(f"Image decode failed: {error}")
         finally:
             stage_seconds["decode"] += time.perf_counter() - started
 
         observations = ()
+        pending_faces = False
+        face_cache_hit = False
+        face_cache_key = active_backend.face_model_key
         if decoded_image is not None:
             try:
-                observations = cache.load(
-                    image.content_hash, active_backend.face_model_key
-                )
+                observations = cache.load(image.content_hash, face_cache_key)
                 if observations is None:
                     started = time.perf_counter()
                     observations = active_backend.analyse_faces(
                         image.path, decoded_image
                     )
                     stage_seconds["face_analysis"] += time.perf_counter() - started
-                    cache.save(
-                        image.content_hash,
-                        active_backend.face_model_key,
-                        observations,
-                    )
-                    analysed_images += 1
+                    pending_faces = True
                 else:
-                    cached_images += 1
+                    face_cache_hit = True
             except Exception as error:
                 observations = ()
                 analysis_errors.append(f"Face analysis failed: {error}")
 
-        best_match = _strongest_match(observations, protected, match_threshold)
         lighting_reasons: tuple[str, ...] = ()
         if decoded_image is not None:
             started = time.perf_counter()
@@ -284,12 +286,11 @@ def analyse_cleanup_folder(
                     time.perf_counter() - started
                 )
         content_signals = None
+        pending_content = False
+        content_cache_key = active_backend.content_model_key
         if decoded_image is not None and content_cache is not None:
             try:
-                content_signals = content_cache.load(
-                    image.content_hash,
-                    active_backend.content_model_key or "",
-                )
+                content_signals = content_cache.load(image.content_hash, content_cache_key or "")
                 if content_signals is None:
                     started = time.perf_counter()
                     content_signals = active_backend.analyse_content(
@@ -298,15 +299,31 @@ def analyse_cleanup_folder(
                     stage_seconds["content_analysis"] += (
                         time.perf_counter() - started
                     )
-                    if content_signals is not None:
-                        content_cache.save(
-                            image.content_hash,
-                            active_backend.content_model_key or "",
-                            content_signals,
-                        )
+                    pending_content = content_signals is not None
             except Exception as error:
                 analysis_errors.append(f"Text analysis failed: {error}")
                 content_signals = None
+        if image.path not in changed_paths:
+            try:
+                require_unchanged_image(image)
+            except (OSError, ValueError) as error:
+                changed_paths.add(image.path)
+                analysis_errors.append(f"Image could not be rechecked: {error}")
+        if image.path in changed_paths:
+            observations = ()
+            content_signals = None
+        elif decoded_image is not None:
+            try:
+                if pending_faces:
+                    cache.save(image.content_hash, face_cache_key, observations)
+                    analysed_images += 1
+                elif face_cache_hit:
+                    cached_images += 1
+                if pending_content and content_cache is not None and content_signals is not None:
+                    content_cache.save(image.content_hash, content_cache_key or "", content_signals)
+            except Exception as error:
+                analysis_errors.append(f"Analysis cache could not be saved: {error}")
+        best_match = _strongest_match(observations, protected, match_threshold)
         visual_type = classify_visual_type(content_signals)
         if analysis_errors:
             visual_type = "uncertain"
@@ -489,7 +506,9 @@ def analyse_cleanup_folder(
         raise OperationCancelled("Analysis cancelled before duplicate detection.")
     by_path = {item.image.path: index for index, item in enumerate(recommendations)}
     with recorder.stage("duplicate_detection", items=len(result.images)):
-        for duplicate_group in find_exact_duplicates(result.images):
+        for duplicate_group in find_exact_duplicates(
+            tuple(image for image in result.images if image.path not in changed_paths)
+        ):
             keeper = min(duplicate_group.files, key=lambda item: str(item.path))
             keeper_index = by_path[keeper.path]
             keeper_recommendation = recommendations[keeper_index]

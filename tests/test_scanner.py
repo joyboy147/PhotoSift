@@ -5,13 +5,16 @@ import tempfile
 import threading
 import time
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
 from PIL import Image
 
+from smart_cleanup.buckets import BUCKET_MARKER
+from smart_cleanup.buckets import BUCKET_MARKER, is_generated_bucket
 from smart_cleanup.duplicates import find_exact_duplicates
-from smart_cleanup.scanner import _candidate_files, scan_folder
+from smart_cleanup.scanner import _candidate_files, require_unchanged_image, scan_folder
 from smart_cleanup.progress import OperationCancelled
 
 
@@ -46,6 +49,20 @@ class ScannerTests(unittest.TestCase):
         os.mkfifo(self.root / "pipe.png")
         self.assertEqual(list(_candidate_files(self.root)), [photo])
 
+    def test_inaccessible_output_marker_does_not_abort_scan(self) -> None:
+        photo = self._image("family/photo.png")
+        original = Path.lstat
+
+        def lstat(path):
+            if path.name == BUCKET_MARKER:
+                raise PermissionError("Cannot inspect marker")
+            return original(path)
+
+        with patch.object(Path, "lstat", lstat):
+            self.assertFalse(is_generated_bucket(photo.parent))
+            result = scan_folder(self.root)
+        self.assertEqual([item.path for item in result.images], [photo])
+
     def test_reports_unreadable_directory_and_keeps_other_results(self) -> None:
         photo = self._image("photo.png")
         blocked = self.root / "blocked"
@@ -60,6 +77,15 @@ class ScannerTests(unittest.TestCase):
         self.assertEqual([item.path for item in result.images], [photo])
         self.assertEqual([item.path for item in result.failures], [blocked])
         self.assertEqual(result.failures[0].reason, "Permission denied")
+
+    def test_legacy_record_without_file_identity_rechecks_content_hash(self) -> None:
+        path = self._image("photo.png")
+        original = replace(scan_folder(self.root).images[0], identity=None)
+        require_unchanged_image(original)
+        Image.new("RGB", (16, 12), "blue").save(path)
+
+        with self.assertRaisesRegex(ValueError, "content changed"):
+            require_unchanged_image(original)
 
     def test_records_invalid_supported_file_as_failure(self) -> None:
         (self.root / "broken.jpg").write_bytes(b"not really a jpeg")
@@ -96,12 +122,15 @@ class ScannerTests(unittest.TestCase):
         self._image("photo.png")
         self._image("album/safe/already-sorted.png")
         self._image("review/already-reviewed.png")
+        self._image("user/Safe/hand-picked.png")
+        (self.root / "album" / "safe" / BUCKET_MARKER).touch()
+        (self.root / "review" / BUCKET_MARKER).touch()
 
         cleanup = scan_folder(self.root, role="cleanup")
         reference = scan_folder(self.root, role="reference")
 
-        self.assertEqual([item.path.name for item in cleanup.images], ["photo.png"])
-        self.assertEqual(len(reference.images), 3)
+        self.assertEqual([item.path.name for item in cleanup.images], ["photo.png", "hand-picked.png"])
+        self.assertEqual(len(reference.images), 4)
 
     def test_reports_progress_and_honours_cancellation_between_images(self) -> None:
         self._image("one.png")

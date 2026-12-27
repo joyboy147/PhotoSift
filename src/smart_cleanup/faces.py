@@ -231,10 +231,13 @@ class OpenCvFaceEngine:
         original_height, original_width = image.shape[:2]
         largest_edge = max(original_width, original_height)
         scale = min(1.0, self._max_edge / largest_edge)
+        inference_size = (round(original_width * scale), round(original_height * scale))
+        if min(inference_size) < self._min_face_size:
+            return ()
         if scale < 1.0:
             inference_image = cv2.resize(
                 image,
-                (round(original_width * scale), round(original_height * scale)),
+                inference_size,
                 interpolation=cv2.INTER_AREA,
             )
         else:

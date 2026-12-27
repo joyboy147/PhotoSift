@@ -31,6 +31,15 @@ class FaceMatchingTests(unittest.TestCase):
         )
         engine._detector.detect.assert_called_once()
 
+    def test_extremely_thin_image_skips_face_inference(self) -> None:
+        engine = OpenCvFaceEngine.__new__(OpenCvFaceEngine)
+        engine._cv2 = cv2
+        engine._max_edge = 1280
+        engine._min_face_size = 16
+        engine._detector = Mock()
+        self.assertEqual(engine.analyse_image(np.zeros((2, 12000, 3), dtype=np.uint8)), ())
+        engine._detector.detect.assert_not_called()
+
     @unittest.skipUnless(
         DEFAULT_DETECTOR_MODEL.is_file() and DEFAULT_RECOGNIZER_MODEL.is_file(),
         "local face models unavailable",

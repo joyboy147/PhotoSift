@@ -195,6 +195,48 @@ class DeletionPlanTests(unittest.TestCase):
             self.assertTrue(second.is_file())
             self.assertEqual(store.load(scan_folder(root).images), {second: "delete"})
 
+    def test_later_file_is_skipped_if_keep_is_saved_during_batch(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first = root / "a.png"
+            second = root / "b.png"
+            Image.new("RGB", (20, 20), "red").save(first)
+            Image.new("RGB", (20, 20), "blue").save(second)
+            database = root / "state.sqlite3"
+            seed_recommendations(
+                root, database, {name: "suggested_for_deletion" for name in ("a.png", "b.png")},
+            )
+            images = scan_folder(root).images
+            store = DecisionStore(database)
+            store.set_many(images, "delete")
+            plan = build_deletion_plan(root, database)
+
+            def simulated_trash(path: str) -> None:
+                self.assertEqual(Path(path), first)
+                store.set(images[1], "keep")
+
+            result = move_plan_to_trash(plan, database, trash=simulated_trash)
+
+            self.assertEqual(result.trashed, (first,))
+            self.assertEqual(result.failed, ((second, "file is no longer marked for removal"),))
+            self.assertEqual(store.get(images[1]), "keep")
+
+    def test_important_without_protected_match_has_generic_warning(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            photo = root / "a.png"
+            Image.new("RGB", (20, 20), "red").save(photo)
+            database = root / "state.sqlite3"
+            seed_recommendations(root, database, {"a.png": "important"})
+            record = scan_folder(root).images[0]
+            DecisionStore(database).set(record, "delete")
+
+            plan = build_deletion_plan(root, database)
+
+            self.assertEqual(plan.warning_count, 1)
+            self.assertIn("recommended keeping", plan.items[0].issues[0].message)
+            self.assertNotIn("protected-person", plan.items[0].issues[0].message)
+
     def test_confirmation_phrase_is_exact_and_counted(self) -> None:
         self.assertEqual(confirmation_phrase(1), "MOVE 1 FILE")
         self.assertEqual(confirmation_phrase(3), "MOVE 3 FILES")

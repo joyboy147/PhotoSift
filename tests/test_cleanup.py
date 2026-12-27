@@ -10,7 +10,10 @@ from PIL import Image
 from smart_cleanup.cleanup import CleanupPolicy, analyse_cleanup_folder
 from smart_cleanup.database import connect_database
 from smart_cleanup.enrollment import enroll_reference_folder
+from smart_cleanup.face_store import FaceCache
+from smart_cleanup.content_store import ContentCache
 from smart_cleanup.faces import FaceObservation
+from smart_cleanup.scanner import sha256_file
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.content import ContentSignals
 from smart_cleanup.progress import OperationCancelled
@@ -62,6 +65,73 @@ class FailingFaceEngine(ColorFaceEngine):
 
 
 class CleanupTests(unittest.TestCase):
+    def test_input_changed_during_analysis_never_populates_caches_or_duplicate_bucket(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            reference, cleanup = parent / "reference", parent / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            Image.new("RGB", (64, 64), "red").save(reference / "family.png")
+            keeper, changed = cleanup / "a.png", cleanup / "b-quote.png"
+            keep_bytes = cleanup / "seed.png"
+            Image.new("RGB", (64, 64), "blue").save(keep_bytes)
+            original = keep_bytes.read_bytes()
+            keep_bytes.unlink()
+            keeper.write_bytes(original)
+            changed.write_bytes(original)
+            db = parent / "state.sqlite3"
+            enrol = enroll_reference_folder(reference, db, ColorFaceEngine())
+            PeopleStore(db).protect_clusters([enrol.clusters[0].cluster_id])
+            original_hash = sha256_file(changed)
+
+            class ChangingEngine(ColorFaceEngine):
+                def analyse(self, path):
+                    if path == keeper:
+                        return super().analyse(path)
+                    raise AssertionError("changed duplicate should not reach face inference")
+
+            class ChangingContent(FakeContentEngine):
+                def analyse(self, path):
+                    if path == keeper:
+                        Image.new("RGB", (64, 64), "green").save(path)
+                        Image.new("RGB", (64, 64), "red").save(changed)
+                    return super().analyse(path)
+
+            engine, content = ChangingEngine(), ChangingContent()
+            result = analyse_cleanup_folder(cleanup, db, engine, content_engine=content)
+
+            self.assertEqual([item.category for item in result.recommendations], ["review", "review"])
+            self.assertTrue(all(item.duplicate_of is None for item in result.recommendations))
+            self.assertIsNone(FaceCache(db).load(original_hash, engine.model_key))
+            self.assertIsNone(ContentCache(db).load(original_hash, content.model_key))
+
+    def test_changed_cache_hit_does_not_use_previous_protected_match(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            reference, cleanup = parent / "reference", parent / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            reference_photo = reference / "family.png"
+            Image.new("RGB", (64, 64), "red").save(reference_photo)
+            candidate = cleanup / "candidate.png"
+            candidate.write_bytes(reference_photo.read_bytes())
+            db = parent / "state.sqlite3"
+            engine = ColorFaceEngine()
+            enrol = enroll_reference_folder(reference, db, engine)
+            PeopleStore(db).protect_clusters([enrol.clusters[0].cluster_id])
+            first = analyse_cleanup_folder(cleanup, db, engine)
+            self.assertEqual(first.cached_images, 1)
+            self.assertEqual(first.recommendations[0].category, "important")
+
+            def lighting(path):
+                Image.new("RGB", (64, 64), "blue").save(path)
+                return LightingSignals(140, 0.0, 0.0)
+
+            changed = analyse_cleanup_folder(cleanup, db, engine, lighting_analyser=lighting)
+            self.assertEqual(changed.cached_images, 0)
+            self.assertEqual(changed.recommendations[0].category, "review")
+            self.assertIsNone(changed.recommendations[0].best_match)
+
     def test_folder_text_cleanup_changes_clear_documents_only_when_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

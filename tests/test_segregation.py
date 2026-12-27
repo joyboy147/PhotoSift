@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from PIL import Image
 
+from smart_cleanup.buckets import BUCKET_MARKER, is_generated_bucket
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.models import ImageRecord
 from smart_cleanup.progress import PauseController
@@ -164,6 +165,7 @@ class SegregationTests(unittest.TestCase):
             outside.mkdir()
             target = workspace / "output"
             (target / "safe").mkdir(parents=True)
+            (target / "safe" / BUCKET_MARKER).touch()
             try:
                 (target / "safe" / "album").symlink_to(outside, target_is_directory=True)
             except OSError as error:
@@ -255,6 +257,44 @@ class SegregationTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertTrue(photo.exists())
 
+    def test_external_parent_destination_cannot_route_into_source_bucket(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            parent = Path(directory)
+            root = parent / "safe"
+            root.mkdir()
+            photo = root / "photo.png"
+            Image.new("RGB", (20, 20)).save(photo)
+            item = recommendation(photo, root, "important")
+
+            with self.assertRaisesRegex(ValueError, "route files into the cleanup folder"):
+                segregate_recommendations(
+                    root, (item,), {}, mode="move", layout="external", destination_root=parent,
+                )
+
+            self.assertEqual(list(root.iterdir()), [photo])
+
+    def test_nonempty_ordinary_bucket_is_preserved_and_marked_output_is_reused(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            ordinary = root / "safe"
+            ordinary.mkdir()
+            original = ordinary / "original.png"
+            root_photo = root / "new.png"
+            Image.new("RGB", (20, 20), "blue").save(original)
+            Image.new("RGB", (20, 20), "green").save(root_photo)
+            item = recommendation(root_photo, root, "important")
+
+            first = segregate_recommendations(root, (item,), {})
+            expected = root / "safe (1)" / root_photo.name
+            self.assertEqual(first.completed, ((root_photo, expected),))
+            self.assertTrue(is_generated_bucket(expected.parent))
+            self.assertFalse(is_generated_bucket(ordinary))
+            self.assertEqual(list(ordinary.iterdir()), [original])
+
+            again = segregate_recommendations(root, (item,), {})
+            self.assertEqual(len(again.skipped), 1)
+            self.assertFalse(again.failed)
+
     def test_external_layout_can_namespace_queued_sources(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             workspace = Path(directory)
@@ -334,6 +374,7 @@ class SegregationTests(unittest.TestCase):
             photo = root / "photo.png"
             Image.new("RGB", (20, 20), "green").save(photo)
             (root / "safe").mkdir()
+            (root / "safe" / BUCKET_MARKER).touch()
             (root / "safe" / "photo-like").symlink_to(
                 outside, target_is_directory=True
             )
@@ -354,6 +395,7 @@ class SegregationTests(unittest.TestCase):
             item = recommendation(first, root, "review")
             target = root / "review" / "photo.png"
             target.parent.mkdir()
+            (target.parent / BUCKET_MARKER).touch()
             Image.new("RGB", (20, 20), "blue").save(target)
 
             result = segregate_recommendations(root, (item,), {}, mode="move")

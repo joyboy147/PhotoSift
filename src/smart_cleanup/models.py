@@ -1,11 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
 
 FolderRole = Literal["reference", "cleanup"]
+
+
+@dataclass(frozen=True, slots=True)
+class FileIdentity:
+    device: int
+    inode: int
+    size: int
+    modified_ns: int
+    changed_ns: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +28,7 @@ class ImageRecord:
     height: int
     image_format: str
     content_hash: str
+    identity: FileIdentity | None = field(default=None, repr=False, compare=False)
 
 
 @dataclass(frozen=True, slots=True)

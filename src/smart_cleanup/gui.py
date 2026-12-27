@@ -36,6 +36,7 @@ from smart_cleanup.progress import (
     format_duration,
 )
 from smart_cleanup.paths import (
+    desktop_database_path,
     DEFAULT_APP_ICON,
     DEFAULT_DETECTOR_MODEL,
     DEFAULT_RECOGNIZER_MODEL,
@@ -52,7 +53,13 @@ from smart_cleanup.deletion import (
     move_plan_to_trash,
     record_dry_run,
 )
-from smart_cleanup.segregation import BUCKET_NAMES, SegregationResult, bucket_for, segregate_recommendations
+from smart_cleanup.segregation import (
+    BUCKET_NAMES,
+    SegregationResult,
+    bucket_for,
+    external_destination_overlaps_source,
+    segregate_recommendations,
+)
 from smart_cleanup.theme import (
     audit_colours,
     DARK,
@@ -199,7 +206,9 @@ class PhotoSiftApp:
         if self._app_icon is not None:
             self.root.iconphoto(True, self._app_icon)
 
-        self.database_var = tk.StringVar(value=str(Path("photosift.sqlite3").resolve()))
+        database = desktop_database_path()
+        PeopleStore(database)
+        self.database_var = tk.StringVar(value=str(database))
         self.reference_var = tk.StringVar()
         self.cleanup_var = tk.StringVar()
         self._cleanup_folders: list[Path] = []
@@ -1088,6 +1097,9 @@ class PhotoSiftApp:
         ttk.Label(danger, text="Source folder").pack(anchor="w", pady=(8, 0))
         self.deletion_source = ttk.Combobox(danger, state="readonly", values=())
         self.deletion_source.pack(fill="x", pady=(4, 0))
+        self.deletion_source.bind(
+            "<<ComboboxSelected>>", lambda _event: self._update_result_actions()
+        )
         self.plan_button = ttk.Button(
             danger, text="Review marked files...", command=self._start_deletion_plan
         )
@@ -1415,6 +1427,14 @@ class PhotoSiftApp:
         content = OpenCvTextGraphicEngine(DEFAULT_TEXT_MODEL)
         return face, content, OpenCvCpuBackend(face, content)
 
+    def _show_missing_model(self, error: FileNotFoundError) -> None:
+        messagebox.showerror(
+            "Model file missing",
+            f"{error}\n\nIf you installed PhotoSift from a release, extract the full package again. "
+            "If you run from source, install the models using the setup guide.",
+            parent=self.root,
+        )
+
     def _start_enrollment(self) -> None:
         if self._busy:
             return
@@ -1439,11 +1459,17 @@ class PhotoSiftApp:
                 self.execution_mode_var.set("CPU")
                 try:
                     face_engine = self._face_engine(threshold, min_size)
+                except FileNotFoundError as cpu_error:
+                    self._show_missing_model(cpu_error)
+                    return
                 except (BackendUnavailableError, RuntimeError) as cpu_error:
                     messagebox.showerror("Processing mode unavailable", str(cpu_error))
                     return
             else:
                 return
+        except FileNotFoundError as error:
+            self._show_missing_model(error)
+            return
         except RuntimeError as error:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
@@ -1460,11 +1486,30 @@ class PhotoSiftApp:
         )
 
     def _enrollment_finished(self, summary: EnrollmentSummary) -> None:
-        self.cluster_status_var.set(
-            f"{len(summary.clusters)} groups found in {summary.images_with_faces} photos. "
-            "Select the people you want to protect."
-        )
+        if summary.clusters:
+            status = (
+                f"{len(summary.clusters)} groups found in {summary.images_with_faces} photos. "
+                "Select the people you want to protect."
+            )
+        else:
+            status = "No face groups found. Choose a folder with clear photos of people and try again."
+        failures = summary.result.failures
+        if failures:
+            skipped = f"{len(failures):,} entries" if len(failures) > 1 else "1 entry"
+            status += f" {skipped} could not be processed."
+        self.cluster_status_var.set(status)
         self._refresh_clusters(summary.enrollment_run_id)
+        if failures:
+            examples = "\n".join(
+                f"{failure.path.name}: {failure.reason}" for failure in failures[:4]
+            )
+            messagebox.showwarning(
+                "Some reference photos could not be processed",
+                f"PhotoSift found {len(failures):,} errors. "
+                "Any face groups it found are still available.\n\n"
+                f"{examples}",
+                parent=self.root,
+            )
 
     def _refresh_clusters(self, run_id: int | None = None) -> None:
         try:
@@ -1654,7 +1699,12 @@ class PhotoSiftApp:
             rule_label = ttk.Label(row, text=label, justify="left")
             choice = ttk.Combobox(row, values=("On", "Off"), state="readonly", width=5)
             choice.set("On" if variable.get() else "Off")
-            choice.bind("<<ComboboxSelected>>", lambda _, c=choice, v=variable: v.set(c.get() == "On"))
+
+            def update_rule(_event, *, control=choice, setting=variable) -> None:
+                setting.set(control.get() == "On")
+                self._scan_rules_changed()
+
+            choice.bind("<<ComboboxSelected>>", update_rule)
             choice.pack(side="right")
             rule_label.pack(side="left", fill="x", expand=True, padx=(0, 12))
             self._wrap_to(rule_label, row, margin=90)
@@ -1695,6 +1745,9 @@ class PhotoSiftApp:
                     face_engine, content_engine, backend = self._cleanup_backend(
                         threshold, min_size
                     )
+                except FileNotFoundError as cpu_error:
+                    self._show_missing_model(cpu_error)
+                    return
                 except (BackendUnavailableError, RuntimeError) as cpu_error:
                     messagebox.showerror("Processing mode unavailable", str(cpu_error))
                     return
@@ -1702,6 +1755,9 @@ class PhotoSiftApp:
                 if self._execution_mode() != "gpu":
                     messagebox.showerror("Processing mode unavailable", str(error))
                 return
+        except FileNotFoundError as error:
+            self._show_missing_model(error)
+            return
         except RuntimeError as error:
             messagebox.showerror("Processing mode unavailable", str(error))
             return
@@ -1739,7 +1795,7 @@ class PhotoSiftApp:
             summaries: list[CleanupSummary] = []
             for index, folder in enumerate(folders, 1):
                 if cancel_event.is_set():
-                    break
+                    raise OperationCancelled("Scan cancelled before the next folder.")
 
                 def folder_progress(update: ProgressUpdate) -> None:
                     progress(
@@ -2081,14 +2137,13 @@ class PhotoSiftApp:
                 "match. Mark them for deletion anyway? Nothing will be deleted yet.",
             ):
                 return
-        store = DecisionStore(self.database_var.get().strip())
         try:
-            for item in selected:
-                store.set(item.image, decision)
-                self._decisions[item.image.path] = decision
+            store = DecisionStore(self.database_var.get().strip())
+            store.set_many((item.image for item in selected), decision)
         except Exception as error:
             messagebox.showerror("Could not save decision", str(error))
             return
+        self._decisions.update({item.image.path: decision for item in selected})
         self._render_cleanup()
         self._update_decision_summary()
 
@@ -2099,14 +2154,14 @@ class PhotoSiftApp:
             return
         if not self._confirm_batch_decision(len(selected), "Clear decisions"):
             return
-        store = DecisionStore(self.database_var.get().strip())
         try:
-            for item in selected:
-                store.clear(item.image)
-                self._decisions.pop(item.image.path, None)
+            store = DecisionStore(self.database_var.get().strip())
+            store.clear_many(item.image for item in selected)
         except Exception as error:
             messagebox.showerror("Could not clear decision", str(error))
             return
+        for item in selected:
+            self._decisions.pop(item.image.path, None)
         self._render_cleanup()
         self._update_decision_summary()
 
@@ -2283,10 +2338,11 @@ class PhotoSiftApp:
                 return
             if layout == "external":
                 target = Path(destination).resolve()
-                if any(target == root or root in target.parents for root in roots):
+                if external_destination_overlaps_source(target, tuple(roots)):
                     messagebox.showwarning(
                         "Choose a separate destination",
-                        "The destination must be outside all folders in this sorting plan.",
+                        "Choose a destination where PhotoSift's output folders do not overlap "
+                        "any source folders.",
                         parent=dialog,
                     )
                     return
@@ -2326,19 +2382,23 @@ class PhotoSiftApp:
                         label = f"{base_label}-{suffix}"
                         suffix += 1
                     used_labels.add(label.casefold())
-                    result = segregate_recommendations(
-                        root,
-                        grouped[root],
-                        decisions,
-                        mode=mode,  # type: ignore[arg-type]
-                        layout=layout,  # type: ignore[arg-type]
-                        destination_root=destination or None,
-                        source_prefix=label if len(roots) > 1 else None,
-                        visual_subfolders=visual_subfolders,
-                        progress=progress,
-                        cancel_event=cancel_event,
-                        pause_controller=pause_controller,
-                    )
+                    try:
+                        result = segregate_recommendations(
+                            root,
+                            grouped[root],
+                            decisions,
+                            mode=mode,  # type: ignore[arg-type]
+                            layout=layout,  # type: ignore[arg-type]
+                            destination_root=destination or None,
+                            source_prefix=label if len(roots) > 1 else None,
+                            visual_subfolders=visual_subfolders,
+                            progress=progress,
+                            cancel_event=cancel_event,
+                            pause_controller=pause_controller,
+                        )
+                    except (OSError, ValueError) as error:
+                        failed.extend((item.image.path, str(error)) for item in grouped[root])
+                        continue
                     completed.extend(result.completed)
                     skipped.extend(result.skipped)
                     failed.extend(result.failed)
@@ -2585,6 +2645,13 @@ class PhotoSiftApp:
         self.cleanup_reason_label.configure(text=reason)
         self.cleanup_details_button.configure(state="normal")
 
+    def _marked_for_removal(self, folder: str) -> set[tuple[Path, str]]:
+        return {
+            (item.image.path, item.image.content_hash)
+            for item in self._recommendations.values()
+            if str(item.image.root) == folder and self._decisions.get(item.image.path) == "delete"
+        }
+
     def _start_deletion_plan(self) -> None:
         folder = self.deletion_source.get()
         if not folder or folder not in self.deletion_source["values"]:
@@ -2592,10 +2659,20 @@ class PhotoSiftApp:
                 "Source folder required", "Analyze photos, then choose a source folder in Organize."
             )
             return
+        expected = self._marked_for_removal(folder)
+        if not expected:
+            messagebox.showinfo(
+                "No files marked for removal", "Mark photos from the selected source folder first.",
+                parent=self.root,
+            )
+            return
         database = self.database_var.get().strip()
 
         def create_plan() -> tuple[DeletionPlan, int]:
             plan = build_deletion_plan(folder, database)
+            found = {(item.image.path, item.image.content_hash) for item in plan.items}
+            if found != expected:
+                raise ValueError("Marked files changed on disk or in another session. Rescan the folder.")
             operation_id = record_dry_run(plan, database)
             return plan, operation_id
 
@@ -2693,6 +2770,25 @@ class PhotoSiftApp:
         expected = {
             (item.image.path, item.image.content_hash) for item in displayed_plan.items
         }
+        folder = str(displayed_plan.cleanup_root)
+
+        def scope_matches() -> bool:
+            if not plan_window.winfo_exists():
+                return False
+            if (
+                folder in self.deletion_source["values"]
+                and self._marked_for_removal(folder) == expected
+            ):
+                return True
+            messagebox.showwarning(
+                "Review a new Recycle Bin plan",
+                "The source folder or its marked files changed. Close this plan and review a new one.",
+                parent=plan_window,
+            )
+            return False
+
+        if not scope_matches():
+            return
 
         def refresh() -> DeletionPlan:
             fresh = build_deletion_plan(displayed_plan.cleanup_root, database)
@@ -2710,7 +2806,7 @@ class PhotoSiftApp:
             return fresh
 
         def move_fresh_plan(fresh: DeletionPlan) -> None:
-            if not plan_window.winfo_exists():
+            if not scope_matches():
                 return
             count = len(fresh.items)
             if fresh.warning_count and not messagebox.askyesno(
@@ -2730,6 +2826,8 @@ class PhotoSiftApp:
                 return
             if not confirmation_matches(value, count):
                 messagebox.showwarning("Confirmation did not match", "Check the phrase and try again.", parent=plan_window)
+                return
+            if not scope_matches():
                 return
             self._run_background(
                 lambda: move_plan_to_trash(fresh, database, allow_warnings=bool(fresh.warning_count)),
@@ -2782,8 +2880,9 @@ class PhotoSiftApp:
     def _update_result_actions(self) -> None:
         ready = bool(self.deletion_source.cget("values")) and not self._busy
         self.organize_results_button.configure(state="normal" if ready else "disabled")
-        has_marks = any(decision == "delete" for decision in self._decisions.values())
-        self.plan_button.configure(state="normal" if ready and has_marks else "disabled")
+        folder = self.deletion_source.get()
+        has_marks = bool(folder and self._marked_for_removal(folder)) if ready else False
+        self.plan_button.configure(state="normal" if has_marks else "disabled")
         self.notebook.tab(2, state="normal" if self.deletion_source.cget("values") else "disabled")
 
     @staticmethod
@@ -3100,7 +3199,13 @@ def main() -> int:
             "PhotoSift.PhotoSift"
         )
     root = tk.Tk()
-    PhotoSiftApp(root)
+    try:
+        PhotoSiftApp(root)
+    except (OSError, sqlite3.Error) as error:
+        root.withdraw()
+        messagebox.showerror("Could not open PhotoSift data", str(error), parent=root)
+        root.destroy()
+        return 1
     root.mainloop()
     return 0
 

@@ -150,7 +150,7 @@ def build_deletion_plan(
                     "No recommendation from the latest cleanup analysis matches this file",
                 )
             )
-        elif category == "important" or any(
+        elif any(
             reason.startswith("Protected person match:") for reason in reasons
         ):
             issues.append(
@@ -158,6 +158,10 @@ def build_deletion_plan(
                     "warning",
                     "Image contains a confident protected-person match",
                 )
+            )
+        elif category == "important":
+            issues.append(
+                PlanIssue("warning", "PhotoSift recommended keeping this image"),
             )
         elif category != "suggested_for_deletion":
             issues.append(
@@ -319,6 +323,7 @@ def move_plan_to_trash(
             ),
         )
 
+    decisions = DecisionStore(database_path)
     trashed: list[Path] = []
     failed: list[tuple[Path, str]] = []
     for item in plan.items:
@@ -335,6 +340,8 @@ def move_plan_to_trash(
                 _still_matches(copy, item.image.content_hash) for copy in item.retained_copies
             ):
                 raise ValueError("no identical retained copy is still available")
+            if decisions.get(item.image) != "delete":
+                raise ValueError("file is no longer marked for removal")
             trash(str(path))
         except Exception as error:
             message = str(error)
@@ -357,7 +364,7 @@ def move_plan_to_trash(
                 connection.execute(
                     """
                     DELETE FROM file_decisions
-                    WHERE absolute_path = ? AND content_hash = ?
+                    WHERE absolute_path = ? AND content_hash = ? AND decision = 'delete'
                     """,
                     (str(path), item.image.content_hash),
                 )

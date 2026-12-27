@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import os
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
-from smart_cleanup.enrollment import enroll_reference_folder
-from smart_cleanup.faces import FaceObservation
+from smart_cleanup.enrollment import FaceSample, cluster_face_samples, enroll_reference_folder
+from smart_cleanup.face_store import FaceCache
+from smart_cleanup.faces import FaceObservation, cosine_similarity
+from smart_cleanup.scanner import inspect_image, sha256_file
 from smart_cleanup.progress import OperationCancelled
 
 
@@ -52,6 +56,77 @@ class EnrollmentTests(unittest.TestCase):
                 cancel_event=stop,
             )
         self.assertEqual(len(engine.calls), 1)
+
+    def test_face_analysis_failure_does_not_abort_enrollment(self) -> None:
+        engine = FakeFaceEngine()
+        analyse = engine.analyse
+
+        def fail_one(path):
+            if path.name == "alice-one.jpg":
+                raise ValueError("could not decode")
+            return analyse(path)
+
+        with patch.object(engine, "analyse", side_effect=fail_one):
+            summary = enroll_reference_folder(self.root, self.database, engine)
+
+        self.assertEqual(summary.face_count, 2)
+        self.assertEqual(summary.analysed_images, 3)
+        self.assertEqual([failure.path.name for failure in summary.result.failures], ["alice-one.jpg"])
+        self.assertIn("could not decode", summary.result.failures[0].reason)
+
+    def test_input_changed_after_scan_cannot_populate_original_cache(self) -> None:
+        path = self.root / "alice-one.jpg"
+        original = path.read_bytes()
+        identity = path.stat()
+        original_hash = sha256_file(path)
+        engine = FakeFaceEngine()
+
+        def change_input(update):
+            if update.stage == "Finding faces" and update.completed == 0:
+                path.write_bytes(bytes(original[:-1]) + bytes((original[-1] ^ 1,)))
+                os.utime(path, ns=(identity.st_atime_ns, identity.st_mtime_ns))
+
+        summary = enroll_reference_folder(self.root, self.database, engine, progress=change_input)
+
+        self.assertIn(path, [failure.path for failure in summary.result.failures])
+        self.assertIsNone(FaceCache(self.database).load(original_hash, engine.model_key))
+        path.write_bytes(original)
+        rerun = enroll_reference_folder(self.root, self.database, engine)
+        self.assertEqual(rerun.analysed_images, 1)
+        self.assertEqual(rerun.face_count, 3)
+
+    def test_grouping_checks_cancellation_during_similarity_calculation(self) -> None:
+        stop = threading.Event()
+
+        def compare(left, right):
+            stop.set()
+            return cosine_similarity(left, right)
+
+        with patch("smart_cleanup.enrollment.cosine_similarity", side_effect=compare) as similarity:
+            with self.assertRaises(OperationCancelled):
+                enroll_reference_folder(self.root, self.database, FakeFaceEngine(), cancel_event=stop)
+        similarity.assert_called_once()
+
+    def test_grouping_can_cancel_partway_through_a_large_candidate_list(self) -> None:
+        image = inspect_image(self.root / "alice-one.jpg", self.root, "reference")
+        observation = FaceObservation((0, 0, 20, 20), 0.99, (1.0, 0.0))
+        samples = tuple(FaceSample(image, index, observation) for index in range(129))
+        earlier_comparisons = 128 * 127 // 2
+        comparisons = 0
+
+        def compare(*_args):
+            nonlocal comparisons
+            comparisons += 1
+            return 0.0
+
+        def checkpoint():
+            if comparisons > earlier_comparisons:
+                raise OperationCancelled("Grouping cancelled")
+
+        with patch("smart_cleanup.enrollment.cosine_similarity", new=compare):
+            with self.assertRaises(OperationCancelled):
+                cluster_face_samples(samples, checkpoint=checkpoint)
+        self.assertLess(comparisons, earlier_comparisons + 128)
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()

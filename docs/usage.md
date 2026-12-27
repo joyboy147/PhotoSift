@@ -36,6 +36,10 @@ Confident protected-person matches are kept out of Deletion in this mode.
 
 Copy files into `safe`, `review`, and `delete` folders inside each
 source folder or choose a separate destination under **Advanced options**.
+PhotoSift keeps existing folders with those names if they already contain
+files and creates numbered output folders as needed. New output folders are
+excluded from parent-folder cleanup scans. Older output folders may be
+included because earlier versions did not mark them.
 Multiple source folders require a separate destination. You can
 optionally create Photo-like, Document-like, Forwarded graphics, and Uncertain
 subfolders or switch from Copy to Move under **Advanced options**.
@@ -50,8 +54,14 @@ Choose **Continue to organize**, then **Preview sorting plan**. The plan shows w
 
 Standard packages run on CPU. For optional NVIDIA acceleration, see the [CUDA guide](optional-cuda.md). Use `uv run photosift doctor` to check which modes are available.
 **Settings → Show advanced settings** has processing overrides, face detection
-thresholds, and the read-only path to the local database. The CLI accepts a
-custom path via `--database`.
+thresholds, and the path to the desktop database. The desktop uses a stable
+per-user location. When upgrading, launch PhotoSift once from the folder
+containing your earlier `photosift.sqlite3`. If the new database does not
+exist, PhotoSift copies your saved data and keeps the original in place.
+If you already launched from a different folder, set `PHOTOSIFT_DATABASE` to
+the absolute path of your earlier database before launching the app to keep
+using it. To use desktop decisions from the CLI, pass the path shown in
+Settings via `--database`.
 
 ## Keyboard shortcuts
 

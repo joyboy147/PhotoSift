@@ -25,10 +25,16 @@ class DecisionStore:
         self.database.initialize()
 
     def set(self, image: ImageRecord, decision: UserDecision) -> None:
+        self.set_many((image,), decision)
+
+    def set_many(self, images: Iterable[ImageRecord], decision: UserDecision) -> None:
         if decision not in {"keep", "review", "delete"}:
             raise ValueError(f"unsupported decision: {decision}")
+        records = [(str(image.path), image.content_hash, decision) for image in images]
+        if not records:
+            return
         with connect_database(self.database.path) as connection:
-            connection.execute(
+            connection.executemany(
                 """
                 INSERT INTO file_decisions(absolute_path, content_hash, decision)
                 VALUES (?, ?, ?)
@@ -36,18 +42,32 @@ class DecisionStore:
                     decision=excluded.decision,
                     updated_at=CURRENT_TIMESTAMP
                 """,
-                (str(image.path), image.content_hash, decision),
+                records,
             )
 
     def clear(self, image: ImageRecord) -> None:
+        self.clear_many((image,))
+
+    def clear_many(self, images: Iterable[ImageRecord]) -> None:
+        records = [(str(image.path), image.content_hash) for image in images]
+        if not records:
+            return
         with connect_database(self.database.path) as connection:
-            connection.execute(
+            connection.executemany(
                 """
                 DELETE FROM file_decisions
                 WHERE absolute_path = ? AND content_hash = ?
                 """,
-                (str(image.path), image.content_hash),
+                records,
             )
+
+    def get(self, image: ImageRecord) -> UserDecision | None:
+        with connect_database(self.database.path) as connection:
+            row = connection.execute(
+                "SELECT decision FROM file_decisions WHERE absolute_path = ? AND content_hash = ?",
+                (str(image.path), image.content_hash),
+            ).fetchone()
+        return row[0] if row else None
 
     def load(self, images: Iterable[ImageRecord]) -> dict[Path, UserDecision]:
         requested = {(str(item.path), item.content_hash) for item in images}

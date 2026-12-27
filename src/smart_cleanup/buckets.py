@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import stat
+from pathlib import Path
+
+BUCKET_MARKER = ".photosift-output"
 BUCKET_NAMES: tuple[str, ...] = ("safe", "review", "delete")
 
 
-def is_bucket_name(name: str) -> bool:
-    """True if ``name`` is a segregation folder name (case-insensitive)."""
-    return name.lower() in BUCKET_NAMES
+def is_generated_bucket(path: Path) -> bool:
+    try:
+        return stat.S_ISREG((path / BUCKET_MARKER).lstat().st_mode)
+    except OSError:
+        # Let the scanner report inaccessible directories during traversal.
+        return False

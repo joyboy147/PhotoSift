@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass
+from collections.abc import Callable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from smart_cleanup.database import ScanDatabase
 from smart_cleanup.face_store import FaceCache
 from smart_cleanup.faces import Embedding, FaceEngine, FaceObservation, cosine_similarity
-from smart_cleanup.models import ImageRecord, ScanResult
-from smart_cleanup.scanner import scan_folder
+from smart_cleanup.models import ImageRecord, ScanFailure, ScanResult
+from smart_cleanup.scanner import require_unchanged_image, scan_folder
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.progress import (
     OperationCancelled, PauseController, ProgressCallback, ProgressUpdate,
@@ -63,22 +64,18 @@ class EnrollmentSummary:
         )
 
 
-def _normalized_mean(embeddings: list[Embedding]) -> Embedding:
-    dimensions = len(embeddings[0])
-    if any(len(item) != dimensions for item in embeddings):
-        raise ValueError("face embeddings have inconsistent dimensions")
-    mean = tuple(
-        sum(embedding[index] for embedding in embeddings) / len(embeddings)
-        for index in range(dimensions)
-    )
-    magnitude = math.sqrt(sum(value * value for value in mean))
+def _normalized_sum(embedding_sum: Embedding) -> Embedding:
+    magnitude = math.sqrt(sum(value * value for value in embedding_sum))
     if magnitude == 0:
         raise ValueError("face cluster centroid has zero magnitude")
-    return tuple(value / magnitude for value in mean)
+    return tuple(value / magnitude for value in embedding_sum)
 
 
 def cluster_face_samples(
-    samples: tuple[FaceSample, ...], threshold: float = 0.45
+    samples: tuple[FaceSample, ...],
+    threshold: float = 0.45,
+    *,
+    checkpoint: Callable[[], None] | None = None,
 ) -> tuple[PersonCluster, ...]:
     """Greedily cluster faces against normalized centroids.
 
@@ -91,26 +88,30 @@ def cluster_face_samples(
 
     working: list[list[FaceSample]] = []
     centroids: list[Embedding] = []
+    totals: list[Embedding] = []
     ordered = sorted(samples, key=lambda item: (str(item.image.path), item.face_index))
     for sample in ordered:
-        if not working:
-            working.append([sample])
-            centroids.append(_normalized_mean([sample.observation.embedding]))
-            continue
-
-        scores = [
-            cosine_similarity(sample.observation.embedding, centroid)
-            for centroid in centroids
-        ]
-        best_index = max(range(len(scores)), key=scores.__getitem__)
-        if scores[best_index] >= threshold:
+        if checkpoint is not None:
+            checkpoint()
+        embedding = sample.observation.embedding
+        best_score = float("-inf")
+        best_index = 0
+        for index, centroid in enumerate(centroids):
+            if checkpoint is not None and index and index % 64 == 0:
+                checkpoint()
+            score = cosine_similarity(embedding, centroid)
+            if score > best_score:
+                best_score, best_index = score, index
+        if best_score >= threshold:
             working[best_index].append(sample)
-            centroids[best_index] = _normalized_mean(
-                [item.observation.embedding for item in working[best_index]]
+            totals[best_index] = tuple(
+                previous + current for previous, current in zip(totals[best_index], embedding)
             )
+            centroids[best_index] = _normalized_sum(totals[best_index])
         else:
             working.append([sample])
-            centroids.append(_normalized_mean([sample.observation.embedding]))
+            totals.append(embedding)
+            centroids.append(_normalized_sum(embedding))
 
     return tuple(
         PersonCluster(cluster_id=f"person-{index:03d}", samples=tuple(cluster))
@@ -139,9 +140,7 @@ def enroll_reference_folder(
         cancel_event=cancel_event, pause_controller=pause_controller,
     )
     checkpoint()
-    scan_id = ScanDatabase(database_path).save_scan(
-        result.root, result.role, result.images, result.failures
-    )
+    failures = list(result.failures)
     cache = FaceCache(database_path)
 
     analysed_images = 0
@@ -153,13 +152,24 @@ def enroll_reference_folder(
         progress(ProgressUpdate("Finding faces", total=total))
     for completed, image in enumerate(result.images, 1):
         checkpoint()
-        observations = cache.load(image.content_hash, engine.model_key)
-        if observations is None:
-            observations = engine.analyse(image.path)
-            cache.save(image.content_hash, engine.model_key, observations)
-            analysed_images += 1
+        try:
+            require_unchanged_image(image)
+            observations = cache.load(image.content_hash, engine.model_key)
+            uncached = observations is None
+            if observations is None:
+                observations = engine.analyse(image.path)
+            require_unchanged_image(image)
+        except OperationCancelled:
+            raise
+        except Exception as error:
+            failures.append(ScanFailure(image.path, f"Face analysis failed: {error}"))
+            observations = ()
         else:
-            cached_images += 1
+            if uncached:
+                cache.save(image.content_hash, engine.model_key, observations)
+                analysed_images += 1
+            else:
+                cached_images += 1
         for index, observation in enumerate(observations):
             sample_key = (image.content_hash, index)
             if sample_key in seen_samples:
@@ -177,10 +187,16 @@ def enroll_reference_folder(
     checkpoint()
     if progress is not None:
         progress(ProgressUpdate("Grouping people"))
-    clusters = cluster_face_samples(tuple(samples), threshold=similarity_threshold)
+    clusters = cluster_face_samples(
+        tuple(samples), threshold=similarity_threshold, checkpoint=checkpoint,
+    )
     checkpoint()
     if progress is not None:
         progress(ProgressUpdate("Saving detected groups"))
+    result = replace(result, failures=tuple(failures))
+    scan_id = ScanDatabase(database_path).save_scan(
+        result.root, result.role, result.images, result.failures,
+    )
     enrollment_run_id = PeopleStore(database_path).save_enrollment(
         scan_id, engine.model_key, similarity_threshold, clusters
     )

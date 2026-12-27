@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from threading import Event
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from smart_cleanup.faces import FaceMatch
@@ -14,6 +16,8 @@ from smart_cleanup.gui import (
 )
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.models import ImageRecord
+from smart_cleanup.deletion import DeletionPlan
+from smart_cleanup.progress import OperationCancelled, PauseController
 
 
 class GuiHelperTests(unittest.TestCase):
@@ -26,6 +30,42 @@ class GuiHelperTests(unittest.TestCase):
         warning.assert_called_once()
         app.cleanup_var.get.assert_not_called()
         app._run_with_progress.assert_not_called()
+
+    def test_cancellation_between_folders_is_not_reported_as_success(self) -> None:
+        app = Mock()
+        app._busy = False
+        app._cleanup_folders = [Path("first"), Path("second")]
+        app._face_settings.return_value = (0.9, 16)
+        backend = SimpleNamespace(face_model_key="test", capabilities=SimpleNamespace(label="CPU"))
+        app._cleanup_backend.return_value = (Mock(), Mock(), backend)
+        with patch("smart_cleanup.gui.PeopleStore"):
+            PhotoSiftApp._start_cleanup(app)
+        run = app._run_with_progress.call_args.args[0]
+        cancel = Event()
+
+        def analyze(*args, **kwargs):
+            cancel.set()
+            return Mock()
+
+        with patch("smart_cleanup.gui.analyse_cleanup_folder", side_effect=analyze) as worker:
+            with self.assertRaises(OperationCancelled):
+                run(Mock(), cancel, PauseController())
+        worker.assert_called_once()
+
+    def test_removed_source_invalidates_open_recycle_bin_plan(self) -> None:
+        app = Mock()
+        app.deletion_source = {}
+        app._marked_for_removal.return_value = set()
+        app.deletion_source["values"] = ()
+        plan = DeletionPlan(Path("removed"), ())
+        window = Mock()
+        window.winfo_exists.return_value = True
+
+        with patch("smart_cleanup.gui.messagebox.showwarning") as warning:
+            PhotoSiftApp._refresh_plan_for_trash(app, plan, window)
+
+        warning.assert_called_once()
+        app._run_background.assert_not_called()
 
     def test_gui_source_uses_ascii_text_to_avoid_missing_glyphs(self) -> None:
         gui_source = (

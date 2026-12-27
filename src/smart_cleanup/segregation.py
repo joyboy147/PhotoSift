@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Mapping
 
-from smart_cleanup.buckets import BUCKET_NAMES as _BUCKET_NAMES, is_bucket_name
+from smart_cleanup.buckets import BUCKET_MARKER, BUCKET_NAMES as _BUCKET_NAMES, is_generated_bucket
 from smart_cleanup.cleanup import ImageRecommendation
 from smart_cleanup.decisions import UserDecision
 from smart_cleanup.scanner import sha256_file
@@ -97,6 +97,38 @@ def _copy_verified(source: Path, destination: Path, expected_hash: str) -> None:
         raise
 
 
+def _choose_bucket_folder(requested: Path) -> Path:
+    """Reuse owned or empty output folders and leave ordinary folders intact."""
+    candidate = requested
+    suffix = 1
+    while candidate.is_dir() and not candidate.is_symlink():
+        if is_generated_bucket(candidate) or next(candidate.iterdir(), None) is None:
+            break
+        candidate = requested.with_name(f"{requested.name} ({suffix})")
+        suffix += 1
+    return candidate
+
+
+def external_destination_overlaps_source(
+    destination: Path, source_roots: tuple[Path, ...],
+) -> bool:
+    """Check potential output branches as well as the selected destination."""
+    for root in source_roots:
+        if destination == root or root in destination.parents:
+            return True
+        for bucket in BUCKET_NAMES:
+            requested = destination / bucket
+            try:
+                actual = _choose_bucket_folder(requested)
+            except OSError:
+                # Per-file organization can report inaccessible destinations.
+                actual = requested
+            for folder in (requested, actual):
+                if folder == root or root in folder.parents or folder in root.parents:
+                    return True
+    return False
+
+
 def _prepare_output_folder(folder: Path, root: Path) -> None:
     """Create output directories without reusing a symlink at any level."""
     current = root
@@ -138,9 +170,9 @@ def segregate_recommendations(
         if raw_destination.is_symlink():
             raise ValueError("the separate destination cannot be a symbolic link")
         external_root = raw_destination.resolve()
-        if external_root == root or root in external_root.parents:
+        if external_destination_overlaps_source(external_root, (root,)):
             raise ValueError(
-                "the separate destination must not be inside the cleanup folder"
+                "the separate destination must not be inside or route files into the cleanup folder"
             )
         if source_prefix is not None:
             prefix_path = Path(source_prefix)
@@ -207,43 +239,41 @@ def segregate_recommendations(
             failed.append((source, "file is outside the cleanup folder"))
             report_item(index, recommendation)
             continue
-        if any(is_bucket_name(part) for part in relative.parts[:-1]):
+        parents = source.parents[:len(relative.parts) - 1]
+        if any(is_generated_bucket(parent) for parent in parents):
             skipped.append((source, "file is already inside a segregation folder"))
             report_item(index, recommendation)
             continue
 
         bucket = bucket_for(recommendation, decisions.get(source))
-        if layout == "nested":
-            base_bucket_folder = source.parent / bucket
-            bucket_folder = (
-                base_bucket_folder / VISUAL_FOLDER_NAMES[recommendation.visual_type]
-                if visual_subfolders
-                else base_bucket_folder
-            )
-            requested = bucket_folder / source.name
-            folder_anchor = root
-        else:
-            output_root = external_root if layout == "external" else root
-            assert output_root is not None
-            base_bucket_folder = output_root / bucket
-            relative_output = (
-                Path(source_prefix) / relative if source_prefix else relative
-            )
-            bucket_folder = (
-                base_bucket_folder / VISUAL_FOLDER_NAMES[recommendation.visual_type]
-                if visual_subfolders
-                else base_bucket_folder
-            )
-            requested = bucket_folder / relative_output
-            folder_anchor = output_root
         try:
             if not source.is_file():
                 raise FileNotFoundError("source file no longer exists")
             if sha256_file(source) != recommendation.image.content_hash:
                 raise ValueError("source content changed after analysis")
+            if layout == "nested":
+                folder_anchor = root
+                base_bucket = _choose_bucket_folder(source.parent / bucket)
+                relative_output = Path(source.name)
+            else:
+                output_root = external_root if layout == "external" else root
+                assert output_root is not None
+                folder_anchor = output_root
+                base_bucket = _choose_bucket_folder(output_root / bucket)
+                relative_output = Path(source_prefix) / relative if source_prefix else relative
+            bucket_folder = (
+                base_bucket / VISUAL_FOLDER_NAMES[recommendation.visual_type]
+                if visual_subfolders
+                else base_bucket
+            )
+            requested = bucket_folder / relative_output
             if layout == "external":
                 folder_anchor.mkdir(parents=True, exist_ok=True)
-            _prepare_output_folder(requested.parent, folder_anchor)
+            _prepare_output_folder(base_bucket, folder_anchor)
+            if not is_generated_bucket(base_bucket):
+                (base_bucket / BUCKET_MARKER).touch(exist_ok=False)
+            if requested.parent != base_bucket:
+                _prepare_output_folder(requested.parent, folder_anchor)
             destination, skip_reason = _available_destination(
                 requested, recommendation.image.content_hash, mode
             )

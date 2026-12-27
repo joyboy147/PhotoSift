@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 import threading
 from collections.abc import Callable, Iterator
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -9,8 +10,8 @@ from pathlib import Path
 
 from PIL import Image, UnidentifiedImageError
 
-from smart_cleanup.buckets import is_bucket_name
-from smart_cleanup.models import FolderRole, ImageRecord, ScanFailure, ScanResult
+from smart_cleanup.buckets import is_generated_bucket
+from smart_cleanup.models import FileIdentity, FolderRole, ImageRecord, ScanFailure, ScanResult
 from smart_cleanup.progress import (
     OperationCancelled,
     PauseController,
@@ -21,7 +22,6 @@ from smart_cleanup.runtime import recommended_profile
 
 
 SUPPORTED_EXTENSIONS = frozenset({".jpg", ".jpeg", ".png", ".webp"})
-HASH_CHUNK_SIZE = 1024 * 1024
 
 
 def _candidate_files(
@@ -34,7 +34,7 @@ def _candidate_files(
             name
             for name in directories
             if not (Path(current) / name).is_symlink()
-            and not (skip_buckets and is_bucket_name(name))
+            and not (skip_buckets and is_generated_bucket(Path(current) / name))
         )
         for name in sorted(filenames):
             path = Path(current) / name
@@ -47,33 +47,59 @@ def _candidate_files(
 
 
 def sha256_file(path: Path) -> str:
-    digest = hashlib.sha256()
     with path.open("rb") as source:
-        while chunk := source.read(HASH_CHUNK_SIZE):
-            digest.update(chunk)
-    return digest.hexdigest()
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def _file_identity(info: os.stat_result) -> FileIdentity:
+    if not stat.S_ISREG(info.st_mode):
+        raise ValueError("image is not a regular file")
+    return FileIdentity(
+        info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns,
+    )
+
+
+def require_unchanged_image(image: ImageRecord) -> None:
+    """Reject inference if the current file differs from the scanned image."""
+    identity = _file_identity(image.path.lstat())
+    if image.identity is not None and identity != image.identity:
+        raise ValueError("image changed after discovery")
+    # Windows ctime is a creation timestamp on current Python releases.
+    if (image.identity is None or os.name == "nt") and sha256_file(image.path) != image.content_hash:
+        raise ValueError("image content changed after discovery")
 
 
 def inspect_image(path: Path, root: Path, role: FolderRole) -> ImageRecord:
-    stat = path.stat()
-    with Image.open(path) as image:
-        image_format = (image.format or path.suffix.removeprefix(".")).upper()
-        width, height = image.size
-        image.verify()
+    identity = _file_identity(path.lstat())
+    with path.open("rb") as source:
+        if _file_identity(os.fstat(source.fileno())) != identity:
+            raise ValueError("image changed while opening")
+        with Image.open(source) as image:
+            image_format = (image.format or path.suffix.removeprefix(".")).upper()
+            width, height = image.size
+            image.verify()
+        source.seek(0)
+        content_hash = hashlib.file_digest(source, "sha256").hexdigest()
+        if _file_identity(os.fstat(source.fileno())) != identity:
+            raise ValueError("image changed while scanning")
+    resolved = path.resolve()
+    if _file_identity(path.lstat()) != identity or not resolved.is_relative_to(root if root.is_absolute() else root.resolve()):
+        raise ValueError("image changed location while scanning")
 
     if width <= 0 or height <= 0:
         raise ValueError("image has invalid dimensions")
 
     return ImageRecord(
-        path=path.resolve(),
+        path=resolved,
         root=root,
         role=role,
-        size_bytes=stat.st_size,
-        modified_ns=stat.st_mtime_ns,
+        size_bytes=identity.size,
+        modified_ns=identity.modified_ns,
         width=width,
         height=height,
         image_format=image_format,
-        content_hash=sha256_file(path),
+        content_hash=content_hash,
+        identity=identity,
     )
 
 
