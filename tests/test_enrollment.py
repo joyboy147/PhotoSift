@@ -130,7 +130,7 @@ class EnrollmentTests(unittest.TestCase):
 
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
         self.database = self.root / "state.sqlite3"
         for name, color in (
             ("alice-one.jpg", "red"),

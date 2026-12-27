@@ -16,10 +16,11 @@ The release includes the models and runs on a CPU. For a source install, see the
 
 ## Quick start
 
-1. **People.** Choose a reference folder, click **Find people**, then protect
+1. **Protect people.** Open **Choose people to protect** and select saved people for this session.
+   To add someone, choose **Add reference photos**, click **Find people**, then protect
    the groups you recognize. **Protect selected** protects each selected group
    separately. Use **Merge selected** only for groups showing the same person.
-2. **Review.** Click **Add folder**, then **Analyze photos**. Check the
+2. **Scan and review.** Click **Add folder**, then **Analyze photos**. Check the
    classifications and mark any changes.
 3. **Organize.** Start with **Copy** to sort files into `safe`, `review`, and
    `delete` folders while keeping your originals.
@@ -32,7 +33,7 @@ The release includes the models and runs on a CPU. For a source install, see the
   decisions. Original photos stay in their folders.
 - Uncertain images go to **Review**. A missed face alone never puts a photo in
   **Deletion**.
-- **Deletion** is PhotoSift’s classification. **Delete** records your decision.
+- **Suggested removal** is PhotoSift’s recommendation. **Mark for removal** records your decision.
   The `delete` folder is a sorting bucket.
 - Moving files to the **Recycle Bin** requires a fresh safety check and typed
   confirmation. PhotoSift rechecks files and protects the last copy in an exact

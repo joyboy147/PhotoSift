@@ -33,7 +33,7 @@ detected face is very small. In difficult lighting, stronger text evidence
 and no detected faces are required. Protected-person matches stay protected.
 Choose **Analyze photos** to apply a change.
 
-**Review possible memes and quotes** shows images in Review that look like forwarded
+**More options → Show memes and quotes** shows images in Review that look like forwarded
 graphics. Check the group before applying a batch decision.
 
 Under **Settings → Show advanced settings → Classification rules**, **Include graphics with small faces**
@@ -81,7 +81,7 @@ Settings via `--database`.
 | `Ctrl+Enter` | Find people or analyze photos |
 | `Ctrl+A` | Select all filtered results or all detected face groups |
 | `Alt+I`, `Alt+R`, `Alt+D` | Keep, Send to Review, or Mark for removal |
-| `Esc` | Close the active dialog |
+| `Esc` | Cancel an active scan or close the active dialog |
 
 There is intentionally no keyboard shortcut that performs a file operation.
 

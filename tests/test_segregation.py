@@ -55,7 +55,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_copy_preserves_sources_and_reuses_existing_folders(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             nested = root / "album"
             nested.mkdir()
             important = nested / "family.png"
@@ -93,7 +93,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_root_layout_remains_available(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             album = root / "album"
             album.mkdir()
             photo = album / "photo.png"
@@ -109,7 +109,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_external_layout_preserves_source_structure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            workspace = Path(directory)
+            workspace = Path(directory).resolve()
             root = workspace / "source"
             destination = workspace / "organized"
             album = root / "album"
@@ -133,7 +133,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_external_copy_handles_multiple_files_and_an_idempotent_retry(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            workspace = Path(directory)
+            workspace = Path(directory).resolve()
             source = workspace / "source"
             source.mkdir()
             target = workspace / "output"
@@ -156,7 +156,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_external_copy_refuses_symlink_in_destination_subfolder(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            workspace = Path(directory)
+            workspace = Path(directory).resolve()
             source = workspace / "source"
             (source / "album").mkdir(parents=True)
             photo = source / "album" / "photo.png"
@@ -179,7 +179,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_move_refuses_destination_created_after_plan(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             photo = root / "photo.png"
             Image.new("RGB", (20, 20), "red").save(photo)
             target = root / "review" / photo.name
@@ -198,7 +198,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_cancelling_a_paused_move_reports_completed_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             items = []
             for name in ("first.png", "second.png"):
                 photo = root / name
@@ -223,7 +223,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_external_layout_rejects_destination_inside_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             photo = root / "photo.png"
             Image.new("RGB", (20, 20), "green").save(photo)
             item = recommendation(photo, root, "important")
@@ -240,7 +240,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_cancelled_external_copy_does_not_create_a_destination(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory) / "source"
+            root = Path(directory).resolve() / "source"
             root.mkdir()
             photo = root / "photo.png"
             Image.new("RGB", (20, 20)).save(photo)
@@ -259,7 +259,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_external_parent_destination_cannot_route_into_source_bucket(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            parent = Path(directory)
+            parent = Path(directory).resolve()
             root = parent / "safe"
             root.mkdir()
             photo = root / "photo.png"
@@ -275,7 +275,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_nonempty_ordinary_bucket_is_preserved_and_marked_output_is_reused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             ordinary = root / "safe"
             ordinary.mkdir()
             original = ordinary / "original.png"
@@ -297,7 +297,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_external_layout_can_namespace_queued_sources(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            workspace = Path(directory)
+            workspace = Path(directory).resolve()
             root = workspace / "source"
             root.mkdir()
             photo = root / "photo.png"
@@ -320,7 +320,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_optional_visual_type_subfolders_preserve_primary_decisions(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             cases = (
                 ("family.png", "important", "photo_like", "safe", "photo-like"),
                 ("notes.png", "review", "document_like", "review", "document-like"),
@@ -353,7 +353,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_bucket_symlink_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             outside = root / "outside"
             outside.mkdir()
             photo = root / "photo.png"
@@ -368,7 +368,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_visual_type_symlink_is_refused(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             outside = root / "outside"
             outside.mkdir()
             photo = root / "photo.png"
@@ -389,7 +389,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_move_avoids_overwrite_and_rejects_changed_source(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "photo.png"
             Image.new("RGB", (20, 20), "red").save(first)
             item = recommendation(first, root, "review")
@@ -415,7 +415,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_verified_copy_refuses_to_overwrite_existing_destination(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             source = root / "source.png"
             destination = root / "destination.png"
             Image.new("RGB", (20, 20), "red").save(source)
@@ -430,7 +430,7 @@ class SegregationTests(unittest.TestCase):
 
     def test_reports_progress_and_cancels_safely_between_files(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             items = []
             for index in range(3):
                 path = root / f"photo-{index}.png"

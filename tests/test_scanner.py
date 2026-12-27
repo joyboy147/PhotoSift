@@ -11,17 +11,16 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from photosift.buckets import BUCKET_MARKER
 from photosift.buckets import BUCKET_MARKER, is_generated_bucket
 from photosift.duplicates import find_exact_duplicates
-from photosift.scanner import _candidate_files, require_unchanged_image, scan_folder
+from photosift.scanner import _candidate_files, inspect_image, require_unchanged_image, scan_folder
 from photosift.progress import OperationCancelled
 
 
 class ScannerTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporary = tempfile.TemporaryDirectory()
-        self.root = Path(self.temporary.name)
+        self.root = Path(self.temporary.name).resolve()
 
     def tearDown(self) -> None:
         self.temporary.cleanup()
@@ -31,6 +30,25 @@ class ScannerTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         Image.new("RGB", (16, 12), color=color).save(path)
         return path
+
+    def test_handle_metadata_difference_requires_matching_content_on_windows(self):
+        path = self._image("sample.png")
+        from photosift.scanner import _file_identity
+
+        snapshot = _file_identity(path.lstat())
+        handle = replace(snapshot, changed_ns=snapshot.changed_ns + 1)
+        with (
+            patch("photosift.scanner.os.name", "nt"),
+            patch("photosift.scanner._file_identity", side_effect=[snapshot, handle, handle, snapshot]),
+        ):
+            self.assertEqual(inspect_image(path, self.root, "cleanup").identity, snapshot)
+        with (
+            patch("photosift.scanner.os.name", "nt"),
+            patch("photosift.scanner._file_identity", side_effect=[snapshot, handle, handle]),
+            patch("photosift.scanner.sha256_file", return_value="different"),
+            self.assertRaisesRegex(ValueError, "content changed"),
+        ):
+            inspect_image(path, self.root, "cleanup")
 
     def test_scans_supported_formats_recursively_and_ignores_others(self) -> None:
         self._image("one.jpg")

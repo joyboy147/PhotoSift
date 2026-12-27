@@ -23,7 +23,7 @@ class FakeEngine:
 class PeopleStoreTests(unittest.TestCase):
     def test_rename_and_merge_keep_examples_and_reference_links(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             Image.new("RGB", (32, 32), "red").save(root / "one.jpg")
             Image.new("RGB", (32, 32), "blue").save(root / "two.jpg")
             database = root / "state.sqlite3"
@@ -49,7 +49,7 @@ class PeopleStoreTests(unittest.TestCase):
 
     def test_repeated_reference_photo_reuses_saved_person(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first, repeat = root / "first", root / "repeat"
             first.mkdir()
             repeat.mkdir()
@@ -77,7 +77,7 @@ class PeopleStoreTests(unittest.TestCase):
 
     def test_ignoring_later_group_preserves_shared_reference(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             db = root / "state.sqlite3"
             store = PeopleStore(db)
             Image.new("RGB", (32, 32), "red").save(root / "one.jpg")
@@ -94,7 +94,7 @@ class PeopleStoreTests(unittest.TestCase):
 
     def test_protect_merge_and_ignore_clusters(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             Image.new("RGB", (16, 16), "red").save(root / "one.jpg")
             Image.new("RGB", (16, 16), "blue").save(root / "two.jpg")
             database = root / "state.sqlite3"
@@ -146,14 +146,14 @@ class PeopleStoreTests(unittest.TestCase):
 
     def test_unknown_cluster_is_rejected(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "state.sqlite3"
+            database = Path(directory).resolve() / "state.sqlite3"
             store = PeopleStore(database)
             with self.assertRaises(ValueError):
                 store.protect_clusters(["missing"])
 
     def test_people_with_the_same_label_remain_separate_identities(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             Image.new("RGB", (16, 16), "red").save(root / "one.jpg")
             Image.new("RGB", (16, 16), "blue").save(root / "two.jpg")
             database = root / "state.sqlite3"

@@ -23,7 +23,7 @@ def _item(faces=0, visual="photo_like", reasons=("No face detected",)):
 class UnreadableFileTests(unittest.TestCase):
     def test_reason_is_plain_language(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
+            root = Path(folder).resolve()
             (root / "empty.jpg").write_bytes(b"")
             (root / "doc.png").write_bytes(b"PK\x03\x04 not an image")
             reasons = {f.path.name: f.reason for f in scan_folder(root).failures}

@@ -52,12 +52,12 @@ including low light and failed analysis). The groups only order manual review.
 ## Large-folder workflow
 
 Filter by visual type and inspect the results before applying a batch decision.
-`Review possible memes and quotes` opens the Review group for forwarded-looking graphics.
+`More options → Show memes and quotes` opens the Review group for forwarded-looking graphics.
 Clear quote cards and memes can go to Deletion directly. Newspaper clippings
 with page-like layouts may stay in Review because appearance does not show
 whether the clipping was forwarded or saved deliberately.
 `Ctrl+A` selects all visible rows, including any misclassified images in that
-filter. See [desktop usage](usage.md#review-classifications).
+filter. See [desktop usage](usage.md#scan-and-review-photos).
 
 ## Current heuristic boundaries
 

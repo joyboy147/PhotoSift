@@ -70,7 +70,7 @@ class FailingFaceEngine(ColorFaceEngine):
 class CleanupTests(unittest.TestCase):
     def test_session_protection_and_confirmed_new_examples(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference, new_examples, cleanup = (root / name for name in ("ref", "new", "photos"))
             for folder in (reference, new_examples, cleanup):
                 folder.mkdir()
@@ -107,7 +107,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_input_changed_during_analysis_never_populates_caches_or_duplicate_bucket(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            parent = Path(directory)
+            parent = Path(directory).resolve()
             reference, cleanup = parent / "reference", parent / "cleanup"
             reference.mkdir()
             cleanup.mkdir()
@@ -147,7 +147,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_changed_cache_hit_does_not_use_previous_protected_match(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            parent = Path(directory)
+            parent = Path(directory).resolve()
             reference, cleanup = parent / "reference", parent / "cleanup"
             reference.mkdir()
             cleanup.mkdir()
@@ -174,7 +174,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_automatic_mode_retries_primary_after_cached_cpu_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             photos = root / "photos"
             photos.mkdir()
             Image.new("RGB", (64, 64), "red").save(photos / "face.png")
@@ -198,7 +198,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_incomplete_face_cache_is_rebuilt_without_losing_protection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             photos = root / "photos"
             photos.mkdir()
             Image.new("RGB", (64, 64), "red").save(photos / "face.png")
@@ -216,7 +216,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_cached_scan_skips_decode_and_still_checks_file_identity(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference, cleanup = root / "reference", root / "cleanup"
             reference.mkdir()
             cleanup.mkdir()
@@ -249,7 +249,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_folder_text_cleanup_changes_clear_documents_only_when_enabled(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -299,7 +299,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_forwarded_clutter_mode_preserves_protected_and_large_faces(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -335,7 +335,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_cleanup_policy_reduces_review_on_a_labeled_collection(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -381,7 +381,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_cancelled_analysis_resumes_from_per_image_face_cache(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -429,7 +429,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_matches_protected_faces_and_only_suggests_exact_duplicate(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -497,13 +497,13 @@ class CleanupTests(unittest.TestCase):
 
     def test_requires_at_least_one_protected_person(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             with self.assertRaisesRegex(ValueError, "no protected people"):
                 analyse_cleanup_folder(root, root / "state.sqlite3", ColorFaceEngine())
 
     def test_rejects_protected_examples_from_a_different_model(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -520,7 +520,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_text_graphics_are_suggested_but_documents_remain_review(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -574,7 +574,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_one_inference_failure_becomes_review_without_stopping_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -595,7 +595,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_exact_duplicate_keeps_original_analysis_reasons(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -623,7 +623,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_dark_images_stay_review_but_protection_and_duplicates_apply(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -661,7 +661,7 @@ class CleanupTests(unittest.TestCase):
             raise ValueError("simulated")
 
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()
@@ -684,7 +684,7 @@ class CleanupTests(unittest.TestCase):
 
     def test_streams_completed_recommendations_during_analysis(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             reference = root / "reference"
             cleanup = root / "cleanup"
             reference.mkdir()

@@ -96,9 +96,16 @@ def describe_unreadable(path: Path) -> str:
 
 
 def inspect_image(path: Path, root: Path, role: FolderRole) -> ImageRecord:
+    # scan_folder already resolves the root. Direct callers may supply a
+    # relative directory or a Windows short-name alias.
+    if not root.is_absolute() or (os.name == "nt" and "~" in str(root)):
+        root = root.resolve()
     identity = _file_identity(path.lstat())
     with path.open("rb") as source:
-        if _file_identity(os.fstat(source.fileno())) != identity:
+        opened = _file_identity(os.fstat(source.fileno()))
+        # On Windows the handle and pathname can expose different metadata.
+        # Compare each snapshot with its own source and verify the bytes below.
+        if opened != identity and (os.name != "nt" or opened.size != identity.size):
             raise ValueError("image changed while opening")
         with Image.open(source) as image:
             image_format = (image.format or path.suffix.removeprefix(".")).upper()
@@ -106,10 +113,12 @@ def inspect_image(path: Path, root: Path, role: FolderRole) -> ImageRecord:
             image.verify()
         source.seek(0)
         content_hash = hashlib.file_digest(source, "sha256").hexdigest()
-        if _file_identity(os.fstat(source.fileno())) != identity:
+        if _file_identity(os.fstat(source.fileno())) != opened:
             raise ValueError("image changed while scanning")
+    if opened != identity and sha256_file(path) != content_hash:
+        raise ValueError("image content changed while scanning")
     resolved = path.resolve()
-    if _file_identity(path.lstat()) != identity or not resolved.is_relative_to(root if root.is_absolute() else root.resolve()):
+    if _file_identity(path.lstat()) != identity or not resolved.is_relative_to(root):
         raise ValueError("image changed location while scanning")
 
     if width <= 0 or height <= 0:

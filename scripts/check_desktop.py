@@ -118,5 +118,5 @@ def check(directory):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
-        check(Path(tmp))
+        check(Path(tmp).resolve())
     print("Desktop checks passed")

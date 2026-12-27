@@ -55,7 +55,7 @@ def seed_recommendations(root: Path, database: Path, category_by_name: dict[str,
 class DeletionPlanTests(unittest.TestCase):
     def test_explicit_plan_scope_excludes_older_removal_marks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first, second = root / "current.png", root / "earlier.png"
             Image.new("RGB", (20, 20), "red").save(first)
             Image.new("RGB", (20, 20), "blue").save(second)
@@ -76,7 +76,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_exact_duplicate_plan_retains_one_copy_and_records_dry_run(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "a.png"
             second = root / "b.png"
             Image.new("RGB", (20, 20), "red").save(first)
@@ -102,7 +102,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_selecting_every_duplicate_copy_is_blocked(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "a.png"
             second = root / "b.png"
             Image.new("RGB", (20, 20), "red").save(first)
@@ -125,7 +125,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_duplicate_plan_flags_designated_copy_selected_with_an_alternative(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first, second, third = (root / name for name in ("a.png", "b.png", "c.png"))
             Image.new("RGB", (20, 20), "red").save(first)
             second.write_bytes(first.read_bytes())
@@ -156,7 +156,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_trash_execution_revalidates_hash_and_is_audited(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "a.png"
             second = root / "b.png"
             Image.new("RGB", (20, 20), "red").save(first)
@@ -189,7 +189,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_trash_stops_if_retained_copy_changes_during_batch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             keep, first, second = (root / name for name in ("a.png", "b.png", "c.png"))
             Image.new("RGB", (20, 20), "red").save(keep)
             for item in (first, second):
@@ -218,7 +218,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_later_file_is_skipped_if_keep_is_saved_during_batch(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "a.png"
             second = root / "b.png"
             Image.new("RGB", (20, 20), "red").save(first)
@@ -244,7 +244,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_important_without_protected_match_has_generic_warning(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             photo = root / "a.png"
             Image.new("RGB", (20, 20), "red").save(photo)
             database = root / "state.sqlite3"
@@ -268,7 +268,7 @@ class DeletionPlanTests(unittest.TestCase):
 
     def test_execution_rejects_selection_changed_after_plan(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             first = root / "a.png"
             second = root / "b.png"
             Image.new("RGB", (20, 20), "red").save(first)
