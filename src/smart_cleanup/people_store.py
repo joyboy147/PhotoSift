@@ -325,28 +325,40 @@ class PeopleStore:
         )
 
     def person_face_examples(
-        self, person_id: int, limit: int = 8,
+        self, person_id: int, limit: int = 12,
     ) -> tuple[tuple[Path, tuple[float, float, float, float]], ...]:
+        """Return face crops to show, preferring photos that are still on disk."""
         with connect_database(self.database.path) as connection:
             rows = connection.execute(
                 """
-                SELECT m.absolute_path, o.box_x, o.box_y, o.box_width, o.box_height
+                SELECT e.content_hash, e.face_index, m.absolute_path,
+                       o.box_x, o.box_y, o.box_width, o.box_height
                 FROM protected_face_examples AS e
                 JOIN face_observations AS o
                   ON o.content_hash = e.content_hash
                  AND o.model_key = e.model_key
                  AND o.face_index = e.face_index
-                JOIN enrollment_cluster_members AS m
-                  ON m.content_hash = e.content_hash
-                 AND m.face_index = e.face_index
+                JOIN (
+                    SELECT content_hash, face_index, absolute_path
+                    FROM enrollment_cluster_members
+                    UNION
+                    SELECT p.content_hash, p.face_index, f.absolute_path
+                    FROM protected_face_examples AS p
+                    JOIN files AS f ON f.content_hash = p.content_hash
+                ) AS m
+                  ON m.content_hash = e.content_hash AND m.face_index = e.face_index
                 WHERE e.person_id = ?
-                GROUP BY e.content_hash, e.face_index
-                ORDER BY m.confidence DESC, m.absolute_path
-                LIMIT ?
+                ORDER BY o.confidence DESC, m.absolute_path
                 """,
-                (person_id, limit),
+                (person_id,),
             ).fetchall()
-        return tuple((Path(path), (x, y, width, height)) for path, x, y, width, height in rows)
+        examples: dict[tuple[str, int], tuple[bool, Path, tuple[float, float, float, float]]] = {}
+        for content_hash, face_index, path, x, y, width, height in rows:
+            key = (content_hash, face_index)
+            if key not in examples or not examples[key][0]:
+                examples[key] = (Path(path).is_file(), Path(path), (x, y, width, height))
+        ordered = sorted(examples.values(), key=lambda item: not item[0])
+        return tuple((path, box) for _, path, box in ordered[:limit])
 
     def remove_person(self, person_id: int) -> None:
         """Stop protecting one person. Photos and face caches are not touched."""

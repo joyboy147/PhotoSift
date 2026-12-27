@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import os
 import queue
+import re
 import sqlite3
 import subprocess
 import sys
@@ -42,6 +44,7 @@ from smart_cleanup.paths import (
     DEFAULT_RECOGNIZER_MODEL,
     DEFAULT_TEXT_MODEL,
 )
+from smart_cleanup.buckets import is_generated_bucket
 from smart_cleanup.content import OpenCvTextGraphicEngine
 from smart_cleanup.decisions import DecisionStore, UserDecision
 from smart_cleanup.deletion import (
@@ -103,11 +106,28 @@ class ToolTip:
             wraplength=360,
             justify="left",
         ).pack()
+        self._hide_when_inactive()
+
+    def _hide_when_inactive(self) -> None:
+        if self.window is None:
+            return
+        if _app_has_focus(self.widget):
+            self.widget.after(200, self._hide_when_inactive)
+        else:
+            self._hide()
 
     def _hide(self, _event: object | None = None) -> None:
         if self.window is not None:
             self.window.destroy()
             self.window = None
+
+
+def _app_has_focus(widget: tk.Misc) -> bool:
+    try:
+        return widget.focus_displayof() is not None
+    except KeyError:
+        # Tk's own drop-down widgets have no Python object, but are still ours.
+        return True
 
 
 def _text_toggle(
@@ -742,7 +762,7 @@ class PhotoSiftApp:
         )
         body.pack(fill="both", expand=True)
 
-    def _show_protected_people(self) -> None:
+    def _show_protected_people(self, only: tuple[int, ...] | None = None) -> None:
         """List everyone protected, including people saved by earlier searches."""
         if self._busy:
             return
@@ -760,21 +780,28 @@ class PhotoSiftApp:
         photos: list[ImageTk.PhotoImage] = []
         dialog._photos = photos  # type: ignore[attr-defined]
 
-        def refresh() -> None:
-            for widget in body.winfo_children():
-                widget.destroy()
-            photos.clear()
-            people = store.list_protected_people()
-            ttk.Label(
+        def show_people() -> None:
+            people = [
+                person for person in store.list_protected_people()
+                if only is None or person.person_id in only
+            ]
+            intro = ttk.Label(
                 body,
                 text=(
-                    "Everyone listed here is protected in every scan. Remove anyone you "
-                    "do not recognize, or whose examples show a different person, then "
-                    "analyze again."
-                    if people else "Nobody is protected yet."
+                    (
+                        "Everyone listed here is protected in every scan. Remove anyone you "
+                        "do not recognize, or whose examples show a different person, then "
+                        "analyze again."
+                        if only is None else
+                        "Protected people matched in the selected photo."
+                    )
+                    if people else
+                    "Nobody is protected yet." if only is None else
+                    "These people are no longer protected. Analyze again to refresh."
                 ),
                 wraplength=620, justify="left",
-            ).pack(anchor="w", pady=(0, 8))
+            )
+            intro.pack(anchor="w", pady=(0, 8))
             for person in people:
                 name = f"person-{person.person_id:03d}"
                 if person.label:
@@ -797,19 +824,23 @@ class PhotoSiftApp:
                         cell["image"] = photo
                     ttk.Label(faces, **cell).grid(row=index // 6, column=index % 6, padx=3, pady=3)
 
-                def remove(person_id: int = person.person_id, shown: str = name) -> None:
+                def remove(
+                    person_id: int = person.person_id, shown: str = name,
+                    card: ttk.LabelFrame = box,
+                ) -> None:
                     if not messagebox.askyesno(
                         "Stop protecting", f"Stop protecting {shown}? No photos are deleted.",
                         parent=dialog, default="no",
                     ):
                         return
                     store.remove_person(person_id)
-                    refresh()
+                    # Remove just this card so the rest of the window stays still.
+                    card.destroy()
                     self._refresh_clusters()
 
                 ttk.Button(box, text="Remove protection", command=remove).pack(anchor="e")
 
-        refresh()
+        show_people()
 
     @staticmethod
     def _face_crop(path: Path, face: tuple[float, float, float, float]) -> ImageTk.PhotoImage:
@@ -1120,6 +1151,8 @@ class PhotoSiftApp:
         )
         self.cleanup_reason_label.pack(fill="x")
 
+        self._matched_button = ttk.Button(detail_bar, command=self._show_matched_people)
+
         def fit_image_reason(event: tk.Event) -> None:
             compact = event.height < 190
             if compact:
@@ -1161,16 +1194,50 @@ class PhotoSiftApp:
         )
         self.review_menu.add_command(label="Clear decision", command=self._clear_cleanup_decision)
         self.review_menu.add_separator()
-        self.review_menu.add_command(label="Select all filtered (0)", command=self._select_visible_batch)
+        self._select_all_var = tk.BooleanVar(value=False)
+        self._memes_var = tk.BooleanVar(value=False)
+        self._filters_before_memes = ("All", "All")
+        self.review_menu.add_checkbutton(
+            label="Select all filtered (0)", variable=self._select_all_var,
+            command=self._toggle_select_all,
+        )
         self.review_menu.add_checkbutton(
             label="Show only undecided", variable=self.unmarked_only_var, command=self._apply_filters,
         )
-        self.review_menu.add_command(
-            label="Show memes and quotes (0)", command=self._review_likely_forwards,
+        self.review_menu.add_checkbutton(
+            label="Show memes and quotes (0)", variable=self._memes_var,
+            command=self._toggle_memes,
         )
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
         self._update_folder_controls()
+
+    def _toggle_memes(self) -> None:
+        if self._memes_var.get():
+            self._filters_before_memes = (
+                self.category_filter_var.get(), self.visual_filter_var.get(),
+            )
+            self._review_likely_forwards()
+            return
+        category, visual = self._filters_before_memes
+        self.category_filter_var.set(category)
+        self.visual_filter_var.set(visual)
+        self._apply_filters()
+
+    def _toggle_select_all(self) -> None:
+        if self._select_all_var.get():
+            self._select_visible_batch()
+        else:
+            self.cleanup_tree.selection_set(())
+
+    def _close_menu_when_inactive(self) -> None:
+        if not self.review_menu.winfo_ismapped():
+            return
+        if _app_has_focus(self.root):
+            self.root.after(200, self._close_menu_when_inactive)
+        else:
+            self.review_menu.unpost()
+            self.review_menu.grab_release()
 
     def _review_likely_forwards(self) -> None:
         self.category_filter_var.set("Review")
@@ -2245,10 +2312,20 @@ class PhotoSiftApp:
             and not (self.unmarked_only_var.get() and item.image.path in self._decisions)
             for item in self._recommendations.values()
         )
+        showing_memes = (
+            self.category_filter_var.get() == "Review"
+            and self.visual_filter_var.get() == "Forwarded graphic"
+        )
+        self._memes_var.set(showing_memes)
         self.review_menu.entryconfigure(
             5, label=f"Show memes and quotes ({memes:,})",
-            state="normal" if memes else "disabled",
+            state="normal" if memes or showing_memes else "disabled",
         )
+        visible = self.cleanup_tree.get_children()
+        self._select_all_var.set(
+            bool(visible) and set(visible) <= set(self.cleanup_tree.selection())
+        )
+        self.root.after(200, self._close_menu_when_inactive)
 
     def _insert_cleanup_rows(self, rows) -> None:
         selected_filter = {
@@ -2442,7 +2519,7 @@ class PhotoSiftApp:
             text="Where should the folders go?",
             font=("TkDefaultFont", 10, "bold"),
         ).pack(anchor="w")
-        layout_var = tk.StringVar(value="external" if multiple_sources else "nested")
+        layout_var = tk.StringVar(value="external" if multiple_sources else "root")
         if multiple_sources:
             ttk.Label(
                 frame,
@@ -2476,8 +2553,16 @@ class PhotoSiftApp:
             destination_row, text="Choose folder...", command=choose_destination
         ).pack(side="left", padx=(8, 0))
 
-        destination_summary = ttk.Label(frame, wraplength=520, justify="left")
-        destination_summary.pack(anchor="w", fill="x", pady=(4, 8))
+        summary_line = ttk.Frame(frame)
+        summary_line.pack(fill="x", pady=(4, 8))
+        change_line = ttk.Frame(summary_line)
+        change_line.pack(side="right", anchor="n", padx=(8, 0))
+        ttk.Button(change_line, text="Change...", command=choose_destination).pack(fill="x")
+        use_source = ttk.Button(
+            change_line, text="Use source folder", command=lambda: layout_var.set("root"),
+        )
+        destination_summary = ttk.Label(summary_line, wraplength=400, justify="left")
+        destination_summary.pack(side="left", anchor="w", fill="x", expand=True)
         impact_summary = ttk.Label(frame, wraplength=520, justify="left")
         impact_summary.pack(anchor="w", fill="x")
         advanced = ttk.Frame(frame)
@@ -2495,7 +2580,8 @@ class PhotoSiftApp:
         ).pack(anchor="w", pady=(8, 0))
         if not multiple_sources:
             for label, layout in (
-                ("Inside each source folder", "nested"),
+                ("At the top of the chosen folder", "root"),
+                ("Inside every subfolder, beside the originals", "nested"),
                 ("Separate destination folder", "external"),
             ):
                 ttk.Radiobutton(
@@ -2645,8 +2731,14 @@ class PhotoSiftApp:
             destination = destination_var.get().strip()
             if external:
                 location = destination or "Choose a separate destination folder."
+            elif layout_var.get() == "root":
+                location = f"safe, review and delete folders in {organize_roots[0]}"
             else:
-                location = f"Beside the originals under {organize_roots[0]}"
+                location = f"Inside every subfolder of {organize_roots[0]}"
+            if external and not multiple_sources:
+                use_source.pack(fill="x", pady=(4, 0))
+            else:
+                use_source.pack_forget()
             destination_summary.configure(text=f"Destination: {location}")
             impact_summary.configure(text=(
                 "Original files will leave their current locations. Nothing goes to the Recycle Bin."
@@ -2660,6 +2752,17 @@ class PhotoSiftApp:
         for variable in (mode_var, layout_var, destination_var):
             variable.trace_add("write", update_plan)
         update_plan()
+
+    @staticmethod
+    def _output_folders(result: SegregationResult) -> list[Path]:
+        """The safe/review/delete folders that received files."""
+        folders = set()
+        for _source, destination in result.completed:
+            for parent in destination.parents:
+                if is_generated_bucket(parent):
+                    folders.add(parent)
+                    break
+        return sorted(folders)
 
     def _segregation_finished(self, result: SegregationResult) -> None:
         action = "Copied" if result.mode == "copy" else "Moved"
@@ -2675,10 +2778,24 @@ class PhotoSiftApp:
             message = "Organization was cancelled safely.\n\n" + message
         if details:
             message += f"\n\nFirst failures:\n{details}"
-        if result.failed or result.cancelled:
-            messagebox.showwarning("Organization partially completed", message)
+        folders = self._output_folders(result)
+        if folders:
+            listed = "\n".join(str(folder) for folder in folders[:6])
+            if len(folders) > 6:
+                listed += f"\n...and {len(folders) - 6} more"
+            message += f"\n\nFiles are in:\n{listed}"
+        if result.skipped:
+            message += f"\n\nSkipped because: {result.skipped[0][1]}."
+        title = (
+            "Organization partially completed" if result.failed or result.cancelled
+            else "Organization completed"
+        )
+        if folders:
+            if messagebox.askyesno(title, f"{message}\n\nOpen the folder now?", parent=self.root):
+                common = os.path.commonpath([str(folder.parent) for folder in folders])
+                self._open_selected_folder(tk.StringVar(value=common), "output folder")
         else:
-            messagebox.showinfo("Organization completed", message)
+            messagebox.showinfo(title, message, parent=self.root)
         if result.mode == "move":
             self._completed_cleanup_folders.clear()
             self._refresh_cleanup_queue()
@@ -2792,6 +2909,28 @@ class PhotoSiftApp:
                 tree.item(iid, tags=(DUPLICATE_LINK_TAG,))
                 self._duplicate_highlighted.append(iid)
 
+    @staticmethod
+    def _matched_ids(item: ImageRecommendation) -> tuple[int, ...]:
+        keys = item.matched_people
+        if not keys and item.best_match is not None and item.best_match.is_confident:
+            keys = (item.best_match.cluster_id,)
+        found = (re.search(r"person-(\d+)\]?$", key) for key in keys)
+        return tuple(int(match.group(1)) for match in found if match)
+
+    def _update_matched_button(self, item: ImageRecommendation | None) -> None:
+        ids = () if item is None else self._matched_ids(item)
+        if not ids:
+            self._matched_button.pack_forget()
+            return
+        names = ", ".join(f"person-{person_id:03d}" for person_id in ids)
+        self._matched_button.configure(text=f"Show {names}")
+        self._matched_button.pack(anchor="w", pady=(4, 0))
+
+    def _show_matched_people(self) -> None:
+        selected = self._selected_recommendations()
+        if selected:
+            self._show_protected_people(only=self._matched_ids(selected[0]))
+
     def _show_cleanup_details(self) -> None:
         if self._cleanup_detail_text:
             messagebox.showinfo("Photo details", self._cleanup_detail_text, parent=self.root)
@@ -2807,8 +2946,10 @@ class PhotoSiftApp:
             self.cleanup_details_button.configure(state="disabled")
             self.cleanup_detail_label.configure(text="")
             self.cleanup_reason_label.configure(text="")
+            self._update_matched_button(None)
             return
         item = selected[0]
+        self._update_matched_button(item)
         has_duplicate = item.duplicate_of is not None
         self.cleanup_primary_preview.place_configure(relheight=0.5 if has_duplicate else 1)
         bounds = self._preview_bounds(self._cleanup_preview_slot, halves=has_duplicate)

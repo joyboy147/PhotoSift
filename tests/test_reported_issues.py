@@ -86,3 +86,34 @@ class ProtectedPeopleTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FaceExampleTests(unittest.TestCase):
+    def test_moved_reference_photo_is_found_through_another_copy(self) -> None:
+        from smart_cleanup.scanner import scan_folder as scan
+        from smart_cleanup.database import ScanDatabase
+        from smart_cleanup.enrollment import enroll_reference_folder
+
+        class Engine:
+            model_key = "model"
+
+            def analyse(self, path):
+                return (FaceObservation((0, 0, 4, 4), 0.9, (1.0, 0.0)),)
+
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            reference, other = root / "reference", root / "other"
+            reference.mkdir()
+            other.mkdir()
+            from PIL import Image
+            Image.new("RGB", (8, 8)).save(reference / "me.png")
+            (other / "copy.png").write_bytes((reference / "me.png").read_bytes())
+            database = root / "test.db"
+            run = enroll_reference_folder(reference, database, Engine())
+            store = PeopleStore(database)
+            person = store.protect_clusters([run.clusters[0].cluster_id])
+            result = scan(other)
+            ScanDatabase(database).save_scan(result.root, result.role, result.images, ())
+            (reference / "me.png").unlink()
+            examples = store.person_face_examples(person)
+        self.assertEqual([path.name for path, _ in examples], ["copy.png"])
