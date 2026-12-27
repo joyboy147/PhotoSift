@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
 from collections.abc import Callable
@@ -14,6 +15,7 @@ from smart_cleanup.duplicates import find_exact_duplicates
 from smart_cleanup.face_store import FaceCache
 from smart_cleanup.faces import FaceEngine, FaceMatch, best_protected_match
 from smart_cleanup.lighting import LightingSignals, analyse_lighting
+from smart_cleanup.lighting_store import LightingCache
 from smart_cleanup.models import ImageRecord, ScanResult
 from smart_cleanup.people_store import PeopleStore
 from smart_cleanup.scanner import require_unchanged_image, scan_folder
@@ -225,6 +227,8 @@ def analyse_cleanup_folder(
         if active_backend.content_model_key is not None
         else None
     )
+    lighting_key = getattr(active_backend, "lighting_cache_key", None)
+    lighting_cache = LightingCache(database_path) if lighting_key else None
     analysed_images = 0
     cached_images = 0
     analysis_failures = 0
@@ -247,27 +251,48 @@ def analyse_cleanup_folder(
         analysis_errors: list[str] = []
 
         decoded_image = None
+        observations = None
+        lighting = None
+        content_signals = None
+        face_cache_key = active_backend.face_model_key
+        content_cache_key = active_backend.content_model_key
+        complete_cache_hit = False
+        pending_lighting = False
         started = time.perf_counter()
         try:
             require_unchanged_image(image)
         except (OSError, ValueError) as error:
             changed_paths.add(image.path)
             analysis_errors.append(f"Image could not be rechecked: {error}")
+        stage_seconds["decode"] += time.perf_counter() - started
+        if lighting_cache is not None and image.path not in changed_paths:
+            try:
+                lighting = lighting_cache.load(image.content_hash, lighting_key)
+                if lighting is not None:
+                    observations = cache.load(image.content_hash, face_cache_key)
+                    if content_cache is not None:
+                        content_signals = content_cache.load(image.content_hash, content_cache_key or "")
+                    complete_cache_hit = observations is not None and (
+                        content_cache is None or content_signals is not None
+                    )
+            except (OSError, ValueError, sqlite3.Error):
+                # Retry through the standard analysis path, which reports model-cache errors.
+                observations = content_signals = None
+        started = time.perf_counter()
         try:
-            if image.path not in changed_paths:
+            if image.path not in changed_paths and not complete_cache_hit:
                 decoded_image = active_backend.decode(image.path)
         except Exception as error:
             analysis_errors.append(f"Image decode failed: {error}")
         finally:
             stage_seconds["decode"] += time.perf_counter() - started
 
-        observations = ()
         pending_faces = False
-        face_cache_hit = False
-        face_cache_key = active_backend.face_model_key
+        face_cache_hit = complete_cache_hit
         if decoded_image is not None:
             try:
-                observations = cache.load(image.content_hash, face_cache_key)
+                if observations is None:
+                    observations = cache.load(image.content_hash, face_cache_key)
                 if observations is None:
                     started = time.perf_counter()
                     observations = active_backend.analyse_faces(
@@ -281,29 +306,20 @@ def analyse_cleanup_folder(
                 observations = ()
                 analysis_errors.append(f"Face analysis failed: {error}")
 
-        lighting_reasons: tuple[str, ...] = ()
-        if decoded_image is not None:
+        if decoded_image is not None and lighting is None:
             started = time.perf_counter()
             try:
-                lighting = active_backend.analyse_lighting(
-                    image.path, decoded_image
-                )
-                if lighting.low_light:
-                    lighting_reasons = ("Low-light image; manual review recommended",)
-                elif lighting.backlit:
-                    lighting_reasons = ("Backlit image; manual review recommended",)
+                lighting = active_backend.analyse_lighting(image.path, decoded_image)
+                pending_lighting = lighting_cache is not None
             except Exception as error:
                 analysis_errors.append(f"Lighting analysis failed: {error}")
             finally:
-                stage_seconds["lighting_analysis"] += (
-                    time.perf_counter() - started
-                )
-        content_signals = None
+                stage_seconds["lighting_analysis"] += time.perf_counter() - started
         pending_content = False
-        content_cache_key = active_backend.content_model_key
         if decoded_image is not None and content_cache is not None:
             try:
-                content_signals = content_cache.load(image.content_hash, content_cache_key or "")
+                if content_signals is None:
+                    content_signals = content_cache.load(image.content_hash, content_cache_key or "")
                 if content_signals is None:
                     started = time.perf_counter()
                     content_signals = active_backend.analyse_content(
@@ -322,10 +338,11 @@ def analyse_cleanup_folder(
             except (OSError, ValueError) as error:
                 changed_paths.add(image.path)
                 analysis_errors.append(f"Image could not be rechecked: {error}")
-        if image.path in changed_paths:
+        if image.path in changed_paths or (decoded_image is None and not complete_cache_hit):
             observations = ()
             content_signals = None
-        elif decoded_image is not None:
+            lighting = None
+        else:
             try:
                 if pending_faces:
                     cache.save(image.content_hash, face_cache_key, observations)
@@ -336,6 +353,18 @@ def analyse_cleanup_folder(
                     content_cache.save(image.content_hash, content_cache_key or "", content_signals)
             except Exception as error:
                 analysis_errors.append(f"Analysis cache could not be saved: {error}")
+            if pending_lighting and lighting_cache is not None and lighting is not None:
+                try:
+                    lighting_cache.save(image.content_hash, lighting_key, lighting)
+                except (OSError, ValueError, sqlite3.Error):
+                    pass  # Lighting cache availability does not change the result.
+        observations = observations or ()
+        lighting_reasons: tuple[str, ...] = ()
+        if lighting is not None:
+            if lighting.low_light:
+                lighting_reasons = ("Low-light image; manual review recommended",)
+            elif lighting.backlit:
+                lighting_reasons = ("Backlit image; manual review recommended",)
         best_match = _strongest_match(observations, protected, match_threshold)
         matched_people = _matched_people(observations, protected, match_threshold)
         visual_type = classify_visual_type(content_signals)

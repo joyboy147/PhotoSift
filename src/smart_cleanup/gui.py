@@ -10,6 +10,7 @@ import threading
 import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
+from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from tkinter import messagebox, simpledialog, ttk
@@ -246,6 +247,10 @@ class PhotoSiftApp:
         self.person_label_var = tk.StringVar()
         self.cluster_status_var = tk.StringVar(value="")
         self.cleanup_status_var = tk.StringVar(value="Choose a folder to get started.")
+        self._streaming_counts: Counter[str] = Counter()
+        self._marked_count = 0
+        self._marked_bytes = 0
+        self._visible_result_count = 0
         self._cleanup_base_status = "Choose a folder to get started."
         self.category_filter_var = tk.StringVar(value="All")
         self.visual_filter_var = tk.StringVar(value="All")
@@ -1195,7 +1200,7 @@ class PhotoSiftApp:
             command=lambda: self._set_cleanup_decision("delete"),
         )
         self.delete_select_button.pack(side="left")
-        more_row = ttk.Frame(actions)
+        more_row = self._more_row = ttk.Frame(actions)
         more_visible = tk.BooleanVar(value=False)
 
         def toggle_more() -> None:
@@ -2005,11 +2010,14 @@ class PhotoSiftApp:
             return
         self._progress_backend_var.set(f"Active backend: {backend.capabilities.label}")
         self._recommendations.clear()
+        self._streaming_counts.clear()
+        self._marked_count = self._marked_bytes = 0
         self._clear_filters()
         self._gallery_rendered = None
         self._set_result_counts(0, 0, 0)
         self._decisions.clear()
         self._restored.clear()
+        self._update_restored_notice()
         self._decided_now.clear()
         self.deletion_source.configure(values=())
         self.deletion_source.set("")
@@ -2140,23 +2148,29 @@ class PhotoSiftApp:
     ) -> None:
         if not items:
             return
+        decisions = DecisionStore(self.database_var.get().strip()).load(item.image for item in items)
         for item in items:
-            self._recommendations[str(item.image.path)] = item
-        self._decisions.update(
-            DecisionStore(self.database_var.get().strip()).load(
-                item.image for item in items
-            )
+            path = item.image.path
+            prior = self._recommendations.get(str(path))
+            if prior is not None:
+                self._streaming_counts[prior.category] -= 1
+                if self._decisions.pop(path, None) == "delete":
+                    self._marked_count -= 1
+                    self._marked_bytes -= prior.image.size_bytes
+            self._recommendations[str(path)] = item
+            self._streaming_counts[item.category] += 1
+            if path in decisions:
+                self._decisions[path] = decisions[path]
+                if decisions[path] == "delete":
+                    self._marked_count += 1
+                    self._marked_bytes += item.image.size_bytes
+        self._set_result_counts(
+            self._streaming_counts["important"], self._streaming_counts["review"],
+            self._streaming_counts["suggested_for_deletion"],
         )
-        recommendations = tuple(self._recommendations.values())
-        important = sum(item.category == "important" for item in recommendations)
-        review = sum(item.category == "review" for item in recommendations)
-        deletion = sum(
-            item.category == "suggested_for_deletion" for item in recommendations
-        )
-        self._set_result_counts(important, review, deletion)
-        self._cleanup_base_status = f"Scan in progress  |  {len(recommendations):,} results available"
+        self._cleanup_base_status = f"Scan in progress  |  {len(self._recommendations):,} results available"
         self._render_cleanup(items)
-        self._update_decision_summary()
+        self._update_decision_summary(recount=False)
 
     def _set_result_counts(self, important: int, review: int, deletion: int) -> None:
         counts = (important + review + deletion, important, review, deletion)
@@ -2275,7 +2289,9 @@ class PhotoSiftApp:
                 self._toggle_gallery()
             self._scan_results.pack_forget()
         if added is not None:
-            self._insert_cleanup_rows((str(item.image.path), item) for item in added)
+            self._visible_result_count += self._insert_cleanup_rows(
+                (str(item.image.path), item) for item in added
+            )
             self._update_filtered_count()
             self._schedule_gallery()
             return
@@ -2285,7 +2301,7 @@ class PhotoSiftApp:
         horizontal_position = self.cleanup_tree.xview()[0]
         self.cleanup_tree.delete(*self.cleanup_tree.get_children())
         self._duplicate_highlighted = []
-        self._insert_cleanup_rows(sorted(self._recommendations.items()))
+        self._visible_result_count = self._insert_cleanup_rows(sorted(self._recommendations.items()))
         visible_ids = set(self.cleanup_tree.get_children())
         restored = [item_id for item_id in selected_ids if item_id in visible_ids]
         if restored:
@@ -2299,7 +2315,7 @@ class PhotoSiftApp:
         self._schedule_gallery()
 
     def _update_filtered_count(self) -> None:
-        count = len(self.cleanup_tree.get_children())
+        count = self._visible_result_count
         filtered = (
             self.category_filter_var.get() != "All"
             or self.visual_filter_var.get() != "All"
@@ -2315,6 +2331,8 @@ class PhotoSiftApp:
         self._update_more_options()
 
     def _update_more_options(self) -> None:
+        if not self._more_row.winfo_manager():
+            return
         visible = self.cleanup_tree.get_children()
         selection = self.cleanup_tree.selection()
         state = (
@@ -2345,7 +2363,7 @@ class PhotoSiftApp:
             state="normal" if memes or showing_memes else "disabled",
         )
 
-    def _insert_cleanup_rows(self, rows) -> None:
+    def _insert_cleanup_rows(self, rows) -> int:
         selected_filter = {
             "All": "all",
             "Important": "important",
@@ -2361,6 +2379,7 @@ class PhotoSiftApp:
         }.get(self.visual_filter_var.get(), "all")
         protected_only = self.visual_filter_var.get() == PROTECTED_FILTER
         wanted_group = REVIEW_GROUP_FILTERS.get(self.visual_filter_var.get())
+        inserted = 0
         for path, item in rows:
             if self.cleanup_tree.exists(path):
                 continue
@@ -2385,6 +2404,8 @@ class PhotoSiftApp:
                 values=(values[0], DECISION_LABELS.get(decision, ""), *values[1:]),
                 tags=self._recommendation_tags(item),
             )
+            inserted += 1
+        return inserted
 
     def _select_visible_batch(self) -> None:
         self.cleanup_tree.selection_set(self.cleanup_tree.get_children())
@@ -2499,19 +2520,21 @@ class PhotoSiftApp:
         else:
             self._restored_notice.pack_forget()
 
-    def _update_decision_summary(self) -> None:
-        self._update_restored_notice()
+    def _update_decision_summary(self, *, recount: bool = True) -> None:
+        if recount:
+            self._update_restored_notice()
+            marked = [
+                self._recommendations[str(path)].image.size_bytes
+                for path, decision in self._decisions.items()
+                if decision == "delete" and str(path) in self._recommendations
+            ]
+            self._marked_count = len(marked)
+            self._marked_bytes = sum(marked)
         self._update_result_actions()
-        marked_delete = [
-            item
-            for item in self._recommendations.values()
-            if self._decisions.get(item.image.path) == "delete"
-        ]
-        total = sum(item.image.size_bytes for item in marked_delete)
         highlighted = len(self._selected_recommendations())
         self.cleanup_status_var.set(
             f"{self._cleanup_base_status} | {highlighted} selected | "
-            f"{len(marked_delete)} marked for removal ({format_bytes(total)})"
+            f"{self._marked_count} marked for removal ({format_bytes(self._marked_bytes)})"
         )
 
     def _show_segregation_dialog(self) -> None:

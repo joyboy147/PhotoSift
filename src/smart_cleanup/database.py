@@ -83,6 +83,15 @@ CREATE TABLE IF NOT EXISTS content_analyses (
     PRIMARY KEY (content_hash, model_key)
 );
 
+CREATE TABLE IF NOT EXISTS lighting_analyses (
+    content_hash TEXT NOT NULL,
+    analyser_key TEXT NOT NULL,
+    median_luma REAL NOT NULL,
+    shadow_ratio REAL NOT NULL,
+    highlight_ratio REAL NOT NULL,
+    PRIMARY KEY (content_hash, analyser_key)
+);
+
 CREATE TABLE IF NOT EXISTS enrollment_runs (
     id INTEGER PRIMARY KEY,
     scan_id INTEGER NOT NULL REFERENCES scans(id),

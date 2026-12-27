@@ -121,6 +121,12 @@ class OpenCvCpuBackend:
     def content_model_key(self) -> str | None:
         return None if self.content_engine is None else self.content_engine.model_key
 
+    @property
+    def lighting_cache_key(self) -> str | None:
+        if self._lighting_analyser is analyse_lighting:
+            return f"opencv-lighting-v1:{self._cv2.__version__}"
+        return None
+
     def decode(self, image_path: str | Path) -> Any:
         return decode_opencv_image(self._cv2, self._np, image_path)
 
@@ -177,6 +183,9 @@ class AutomaticFallbackBackend:
     def __init__(self, primary: AnalysisBackend, fallback: AnalysisBackend) -> None:
         self._active = primary
         self._fallback = fallback
+        primary_key = getattr(primary, "lighting_cache_key", None)
+        fallback_key = getattr(fallback, "lighting_cache_key", None)
+        self.lighting_cache_key = primary_key if primary_key == fallback_key else None
         self.fallback_reason = ""
         self._face_model_key = "automatic:" + hashlib.sha256(
             f"{primary.face_model_key}|{fallback.face_model_key}".encode()

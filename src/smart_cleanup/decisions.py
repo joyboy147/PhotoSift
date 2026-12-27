@@ -70,18 +70,27 @@ class DecisionStore:
         return row[0] if row else None
 
     def load(self, images: Iterable[ImageRecord]) -> dict[Path, UserDecision]:
-        requested = {(str(item.path), item.content_hash) for item in images}
+        requested = tuple({(str(item.path), item.content_hash) for item in images})
+        decisions: dict[Path, UserDecision] = {}
         if not requested:
-            return {}
+            return decisions
+        batch_size = 400  # Two parameters per row, below SQLite's legacy limit.
         with connect_database(self.database.path) as connection:
-            rows = connection.execute(
-                "SELECT absolute_path, content_hash, decision FROM file_decisions"
-            ).fetchall()
-        return {
-            Path(path): decision
-            for path, content_hash, decision in rows
-            if (str(path), str(content_hash)) in requested
-        }
+            connection.execute("BEGIN")
+            for start in range(0, len(requested), batch_size):
+                batch = requested[start:start + batch_size]
+                values = ", ".join("(?, ?)" for _ in batch)
+                rows = connection.execute(
+                    f"""
+                    WITH requested(path, hash) AS (VALUES {values})
+                    SELECT d.absolute_path, d.decision
+                    FROM requested AS r CROSS JOIN file_decisions AS d
+                    WHERE d.absolute_path = r.path AND d.content_hash = r.hash
+                    """,
+                    [value for key in batch for value in key],
+                )
+                decisions.update((Path(path), decision) for path, decision in rows)
+        return decisions
 
     def selected_for_deletion(
         self, images: Iterable[ImageRecord]

@@ -4,9 +4,12 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from PIL import Image
 
+from smart_cleanup.backends import OpenCvCpuBackend
+from smart_cleanup.lighting_store import LightingCache
 from smart_cleanup.cleanup import CleanupPolicy, analyse_cleanup_folder
 from smart_cleanup.database import connect_database
 from smart_cleanup.enrollment import enroll_reference_folder
@@ -129,6 +132,39 @@ class CleanupTests(unittest.TestCase):
 
             changed = analyse_cleanup_folder(cleanup, db, engine, lighting_analyser=lighting)
             self.assertEqual(changed.cached_images, 0)
+            self.assertEqual(changed.recommendations[0].category, "review")
+            self.assertIsNone(changed.recommendations[0].best_match)
+
+    def test_cached_scan_skips_decode_and_still_checks_file_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            reference, cleanup = root / "reference", root / "cleanup"
+            reference.mkdir()
+            cleanup.mkdir()
+            photo = reference / "family.png"
+            Image.new("RGB", (64, 64), "red").save(photo)
+            candidate = cleanup / "photo.png"
+            candidate.write_bytes(photo.read_bytes())
+            db = root / "state.sqlite3"
+            engine = ColorFaceEngine()
+            backend = OpenCvCpuBackend(engine, FakeContentEngine())
+            enrollment = enroll_reference_folder(reference, db, engine)
+            PeopleStore(db).protect_clusters([enrollment.clusters[0].cluster_id])
+            first = analyse_cleanup_folder(cleanup, db, engine, backend=backend)
+            with patch.object(backend, "decode", wraps=backend.decode) as decode:
+                warm = analyse_cleanup_folder(cleanup, db, engine, backend=backend)
+                decode.assert_not_called()
+            self.assertEqual(first.recommendations, warm.recommendations)
+
+            load = LightingCache.load
+
+            def replace_during_lookup(cache, *args):
+                result = load(cache, *args)
+                Image.new("RGB", (64, 64), "blue").save(candidate)
+                return result
+
+            with patch.object(LightingCache, "load", replace_during_lookup):
+                changed = analyse_cleanup_folder(cleanup, db, engine, backend=backend)
             self.assertEqual(changed.recommendations[0].category, "review")
             self.assertIsNone(changed.recommendations[0].best_match)
 
