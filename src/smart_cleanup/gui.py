@@ -1153,7 +1153,7 @@ class PhotoSiftApp:
         )
         self.delete_select_button.pack(side="left")
         more_actions = ttk.Menubutton(decision_row, text="More options")
-        more_actions.pack(side="right", padx=(0, 8))
+        more_actions.pack(side="left", padx=(8, 0))
         self.review_menu = tk.Menu(more_actions, tearoff=False, postcommand=self._update_review_menu)
         more_actions.configure(menu=self.review_menu)
         self.review_menu.add_command(
@@ -1166,7 +1166,7 @@ class PhotoSiftApp:
             label="Show only undecided", variable=self.unmarked_only_var, command=self._apply_filters,
         )
         self.review_menu.add_command(
-            label="Review possible memes and quotes", command=self._review_likely_forwards,
+            label="Show memes and quotes (0)", command=self._review_likely_forwards,
         )
         body.pack(fill="both", expand=True)
         self._init_sash(body, 0.68)
@@ -2222,7 +2222,7 @@ class PhotoSiftApp:
             or self.visual_filter_var.get() != "All"
             or self.unmarked_only_var.get()
         )
-        if filtered and self._recommendations:
+        if filtered and count < len(self._recommendations):
             self._filter_notice_label.configure(
                 text=f"Filtered: showing {count:,} of {len(self._recommendations):,} photos",
             )
@@ -2237,6 +2237,17 @@ class PhotoSiftApp:
             self.review_menu.entryconfigure(index, state=state)
         self.review_menu.entryconfigure(
             3, state="normal" if self.cleanup_tree.get_children() else "disabled",
+        )
+        # Never offer a filter that would only produce an empty list.
+        memes = sum(
+            item.category == "review"
+            and item.visual_type == "forwarded_graphic"
+            and not (self.unmarked_only_var.get() and item.image.path in self._decisions)
+            for item in self._recommendations.values()
+        )
+        self.review_menu.entryconfigure(
+            5, label=f"Show memes and quotes ({memes:,})",
+            state="normal" if memes else "disabled",
         )
 
     def _insert_cleanup_rows(self, rows) -> None:

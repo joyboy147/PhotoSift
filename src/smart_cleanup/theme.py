@@ -210,6 +210,7 @@ def _create_custom_theme(style: ttk.Style, theme: str) -> None:
         background=[("selected", p["accent"]), ("active", p["field"])],
         foreground=[("selected", p["accent_fg"])],
     )
+    style.configure("TMenubutton", arrowcolor=p["fg"])
     style.configure("TNotebook", background=p["bg"], bordercolor=p["border"])
     style.configure(
         "TNotebook.Tab", background=p["surface"], foreground=p["fg_muted"], padding=(12, 5)
