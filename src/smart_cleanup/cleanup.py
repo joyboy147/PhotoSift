@@ -58,6 +58,7 @@ class ImageRecommendation:
     content_signals: ContentSignals | None = None
     face_boxes: tuple[tuple[float, float, float, float, float], ...] = ()
     visual_type: VisualType = "photo_like"
+    matched_people: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,6 +96,18 @@ def _strongest_match(
         is not None
     ]
     return max(matches, key=lambda item: item.similarity, default=None)
+
+
+def _matched_people(
+    observations: tuple,
+    protected: dict[str, list[tuple[float, ...]]],
+    threshold: float,
+) -> tuple[str, ...]:
+    matches = (
+        best_protected_match(observation.embedding, protected, threshold)
+        for observation in observations
+    )
+    return tuple(sorted({m.cluster_id for m in matches if m is not None and m.is_confident}))
 
 
 def _persist_cleanup_run(
@@ -324,6 +337,7 @@ def analyse_cleanup_folder(
             except Exception as error:
                 analysis_errors.append(f"Analysis cache could not be saved: {error}")
         best_match = _strongest_match(observations, protected, match_threshold)
+        matched_people = _matched_people(observations, protected, match_threshold)
         visual_type = classify_visual_type(content_signals)
         if analysis_errors:
             visual_type = "uncertain"
@@ -338,6 +352,8 @@ def analyse_cleanup_folder(
                 f"Protected person match: {best_match.cluster_id}",
                 f"Match similarity: {best_match.similarity:.3f}",
             )
+            if len(matched_people) > 1:
+                reasons += (f"People matched in this photo: {', '.join(matched_people)}",)
         elif (
             policy.text_cleanup
             and observations
@@ -375,7 +391,16 @@ def analyse_cleanup_folder(
                 policy.text_cleanup and not observations and not lighting_reasons
                 and content_signals.text_region_count >= 3
                 and content_signals.text_area_ratio >= 0.06
-                and content_signals.mean_text_score >= 0.85
+                and (
+                    content_signals.mean_text_score >= 0.85
+                    # A page full of handwriting scores lower per line than
+                    # print, so the amount of text stands in for confidence.
+                    or (
+                        content_signals.text_region_count >= 12
+                        and content_signals.text_area_ratio >= 0.12
+                        and content_signals.mean_text_score >= 0.78
+                    )
+                )
             )
             category = "suggested_for_deletion" if folder_rule_applies else "review"
             reasons = (
@@ -392,7 +417,12 @@ def analyse_cleanup_folder(
                 elif lighting_reasons:
                     explanation = "Folder text cleanup: text evidence is too weak for difficult lighting"
                 else:
-                    explanation = "Folder text cleanup: text evidence did not meet the cutoff"
+                    explanation = (
+                        "Folder text cleanup: text evidence did not meet the cutoff "
+                        f"({content_signals.text_region_count} text lines, "
+                        f"{content_signals.text_area_ratio:.0%} of the image, "
+                        f"confidence {content_signals.mean_text_score:.2f})"
+                    )
                 reasons = (explanation, *reasons)
             if not folder_rule_applies:
                 reasons += lighting_reasons
@@ -467,6 +497,7 @@ def analyse_cleanup_folder(
                     for observation in observations
                 ),
                 visual_type=visual_type,
+                matched_people=matched_people,
             )
         recommendations.append(recommendation)
         if result_callback is not None:

@@ -10,6 +10,8 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
+from PIL import Image, ImageDraw, ImageTk
+
 SYSTEM = "system"
 LIGHT = "light"
 DARK = "dark"
@@ -205,6 +207,7 @@ def _create_custom_theme(style: ttk.Style, theme: str) -> None:
             foreground=[("disabled", p["disabled_fg"])],
             indicatorcolor=[("selected", p["accent"]), ("!selected", p["field"])],
         )
+    style.configure("TMenubutton", arrowcolor=p["fg"])
     style.configure("TNotebook", background=p["bg"], bordercolor=p["border"])
     style.configure(
         "TNotebook.Tab", background=p["surface"], foreground=p["fg_muted"], padding=(12, 5)
@@ -248,10 +251,42 @@ def _create_custom_theme(style: ttk.Style, theme: str) -> None:
 def _configure_custom_styles(style: ttk.Style, theme: str) -> None:
     """Styles the app defines itself; set inside whichever theme is active."""
     p = PALETTES[theme]
+    style.map(
+        "Toolbutton",
+        background=[("selected", p["accent"]), ("active", p["active_bg"])],
+        foreground=[("selected", p["accent_fg"])],
+    )
     style.configure("Warning.TLabel", foreground=p["warning_fg"])
     style.configure(
         "Preview.TLabel", background=p["preview_bg"], foreground=p["preview_fg"], padding=6
     )
+
+
+def _use_tick_indicator(root: tk.Misc, style: ttk.Style) -> None:
+    """Draw ticked boxes with a tick; some Tk themes draw a cross."""
+    element = "Tick.indicator"
+    if element not in style.element_names():
+        images = []
+        for ticked in (False, True):
+            image = Image.new("RGBA", (22, 18), (0, 0, 0, 0))
+            draw = ImageDraw.Draw(image)
+            draw.rectangle(
+                (1, 1, 16, 16), fill="#2f6fdd" if ticked else "#ffffff",
+                outline="#2f6fdd" if ticked else "#70757d",
+            )
+            if ticked:
+                draw.line([(4, 9), (7, 12), (13, 5)], fill="#ffffff", width=2)
+            images.append(ImageTk.PhotoImage(image, master=root))
+        # Tk does not keep its own reference to the images.
+        kept = getattr(root, "_tick_images", [])
+        root._tick_images = kept + images  # type: ignore[attr-defined]
+        style.element_create(element, "image", images[0], ("selected", images[1]))
+    style.layout("TCheckbutton", [
+        ("Checkbutton.padding", {"sticky": "nswe", "children": [
+            (element, {"side": "left", "sticky": ""}),
+            ("Checkbutton.label", {"side": "left", "sticky": "nswe"}),
+        ]}),
+    ])
 
 
 def _tk_option_defaults(theme: str) -> dict[str, str]:
@@ -266,6 +301,7 @@ def _tk_option_defaults(theme: str) -> dict[str, str]:
         "*selectBackground": p["accent"],
         "*selectForeground": p["accent_fg"],
         "*disabledForeground": p["disabled_fg"],
+        "*Menu.selectColor": p["fg"],
         "*Dialog.msg.background": p["bg"],
         "*Dialog.msg.foreground": p["fg"],
         "*Entry.background": entry_bg,
@@ -293,6 +329,7 @@ def apply_theme(root: tk.Misc, theme: str) -> ttk.Style:
     else:
         _create_custom_theme(style, theme)
     _configure_custom_styles(style, theme)
+    _use_tick_indicator(root, style)
 
     root.configure(background=PALETTES[theme]["bg"])
     for pattern, value in _tk_option_defaults(theme).items():
