@@ -44,6 +44,14 @@ jobs:
       - name: Run tests
         run: uv run python -m unittest discover -s tests -v
 
+      - name: Check desktop controls on Linux
+        if: runner.os == 'Linux'
+        run: xvfb-run -a uv run python scripts/check_desktop.py
+
+      - name: Check desktop controls on Windows
+        if: runner.os == 'Windows'
+        run: uv run python scripts/check_desktop.py
+
       - name: Run public-safety audit
         if: runner.os == 'Linux'
         run: scripts/check_public_safety.sh

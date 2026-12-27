@@ -30,6 +30,7 @@ from photosift.backends import (
 from photosift.enrollment import EnrollmentSummary, enroll_reference_folder
 from photosift.faces import DEFAULT_FACE_CONFIDENCE, OpenCvFaceEngine
 from photosift.folder_picker import choose_folder
+from photosift.desktop import desktop_environment
 from photosift.people_store import PeopleStore, SavedCluster
 from photosift.progress import (
     OperationCancelled,
@@ -233,7 +234,6 @@ class PhotoSiftApp:
         self.root.minsize(min(760, width), min(520, height))
 
         self.style = apply_app_theme(self.root, SYSTEM)
-        self.dark_mode = False
 
         self._app_icon = self._load_brand_image(128)
         self._brand_logo = self._load_brand_image(40)
@@ -435,7 +435,7 @@ class PhotoSiftApp:
 
     def _has_protected_people(self) -> bool:
         try:
-            saved = PeopleStore(self.database_var.get().strip()).list_protected_people()
+            saved = PeopleStore(self.database_var.get()).list_protected_people()
             self._session_person_ids.intersection_update(person.person_id for person in saved)
             return bool(self._session_person_ids)
         except (OSError, sqlite3.Error):
@@ -462,10 +462,6 @@ class PhotoSiftApp:
     def _continue_to_scan(self) -> None:
         self.notebook.select(1)
         self.add_cleanup_button.focus_set()
-
-    def _toggle_theme(self) -> None:
-        self.dark_mode = not self.dark_mode
-        self._apply_theme()
 
     def _change_theme(self, _event: object | None = None) -> None:
         theme = theme_for_label(self.theme_var.get())
@@ -542,123 +538,6 @@ class PhotoSiftApp:
     def _column_width(character_count: int) -> int:
         font = tkfont.nametofont("TkDefaultFont")
         return font.measure("0") * character_count + 24
-
-    def _apply_theme(self) -> None:
-        if self.dark_mode:
-            colors = {
-                "background": "#17191d",
-                "surface": "#22252b",
-                "field": "#2b2f36",
-                "foreground": "#f2f4f7",
-                "muted": "#b5bbc5",
-                "accent": "#d9dde4",
-                "selection": "#46515f",
-                "important": "#214333",
-                "review": "#4b4021",
-                "delete": "#4b2929",
-            }
-        else:
-            colors = {
-                "background": "#f4f5f7",
-                "surface": "#ffffff",
-                "field": "#ffffff",
-                "foreground": "#17191d",
-                "muted": "#555d68",
-                "accent": "#1f2937",
-                "selection": "#cfd8e3",
-                "important": "#e2f3e8",
-                "review": "#fff2c7",
-                "delete": "#f9dddd",
-            }
-        self._colors = colors
-        self.root.configure(background=colors["background"])
-        default_font = tkfont.nametofont("TkDefaultFont")
-        row_height = max(26, default_font.metrics("linespace") + 10)
-        self.style.configure(
-            ".", background=colors["background"], foreground=colors["foreground"]
-        )
-        self.style.configure("TFrame", background=colors["background"])
-        self.style.configure(
-            "TLabel", background=colors["background"], foreground=colors["foreground"]
-        )
-        self.style.configure(
-            "Status.TLabel",
-            background=colors["background"],
-            foreground=colors["muted"],
-        )
-        self.style.configure(
-            "TLabelframe", background=colors["background"], foreground=colors["foreground"]
-        )
-        self.style.configure(
-            "TLabelframe.Label",
-            background=colors["background"],
-            foreground=colors["foreground"],
-        )
-        self.style.configure(
-            "TButton", background=colors["field"], foreground=colors["foreground"]
-        )
-        self.style.map(
-            "TButton",
-            background=[("active", colors["selection"]), ("disabled", colors["surface"])],
-            foreground=[("disabled", colors["muted"])],
-        )
-        for widget_style in ("TEntry", "TSpinbox", "TCombobox"):
-            self.style.configure(
-                widget_style,
-                fieldbackground=colors["field"],
-                background=colors["field"],
-                foreground=colors["foreground"],
-                arrowcolor=colors["foreground"],
-            )
-        self.style.configure(
-            "TNotebook", background=colors["background"], borderwidth=0
-        )
-        self.style.configure(
-            "TNotebook.Tab",
-            background=colors["surface"],
-            foreground=colors["foreground"],
-            padding=(14, 8),
-        )
-        self.style.map(
-            "TNotebook.Tab", background=[("selected", colors["selection"])]
-        )
-        self.style.configure(
-            "Treeview",
-            background=colors["field"],
-            fieldbackground=colors["field"],
-            foreground=colors["foreground"],
-            rowheight=row_height,
-        )
-        self.style.configure(
-            "Treeview.Heading",
-            background=colors["surface"],
-            foreground=colors["foreground"],
-            padding=(6, 5),
-        )
-        self.style.map(
-            "Treeview",
-            background=[("selected", colors["selection"])],
-            foreground=[("selected", colors["foreground"])],
-        )
-        if hasattr(self, "cleanup_tree"):
-            self.cleanup_tree.tag_configure(
-                "important", background=colors["important"], foreground=colors["foreground"]
-            )
-            self.cleanup_tree.tag_configure(
-                "review", background=colors["review"], foreground=colors["foreground"]
-            )
-            self.cleanup_tree.tag_configure(
-                "suggested_for_deletion",
-                background=colors["delete"],
-                foreground=colors["foreground"],
-            )
-            self.cleanup_tree.tag_configure(
-                DUPLICATE_LINK_TAG, **duplicate_colours()
-            )
-        if hasattr(self, "theme_button"):
-            self.theme_button.configure(
-                text="Light mode" if self.dark_mode else "Dark mode"
-            )
 
     @staticmethod
     def _load_brand_image(size: int) -> ImageTk.PhotoImage | None:
@@ -760,26 +639,25 @@ class PhotoSiftApp:
         ttk.Button(
             label_row, text="Refresh", command=self._refresh_clusters
         ).pack(side="right")
+        actions = ttk.Frame(decisions)
+        actions.pack(fill="x")
         ttk.Button(
-            decisions, text="Select all", command=self._select_all_clusters
-        ).pack(side="left", padx=(0, 8))
+            actions, text="Select all", command=self._select_all_clusters
+        )
         self.protect_button = ttk.Button(
-            decisions, text="Protect selected", command=self._protect_selected
+            actions, text="Protect selected", command=self._protect_selected
         )
-        self.protect_button.pack(side="left")
         self.merge_button = ttk.Button(
-            decisions, text="Merge selected", command=self._merge_selected
+            actions, text="Merge selected", command=self._merge_selected
         )
-        self.merge_button.pack(side="left", padx=(8, 0))
         self.ignore_button = ttk.Button(
-            decisions, text="Ignore selected", command=self._ignore_selected
+            actions, text="Ignore selected", command=self._ignore_selected
         )
-        self.ignore_button.pack(side="left", padx=8)
         self._attach_examples_button = ttk.Button(
-            decisions, text="Add to saved person...", command=self._attach_selected_examples,
+            actions, text="Add to saved person...", command=self._attach_selected_examples,
             state="disabled",
         )
-        self._attach_examples_button.pack(side="left", padx=(6, 0))
+        self._wrap_controls(actions)
         self._ignore_tooltip = ToolTip(
             self.ignore_button,
             "Excludes this detected face group from protected people. It does not delete or ignore any photos during cleanup.",
@@ -791,7 +669,7 @@ class PhotoSiftApp:
     ) -> None:
         """List everyone protected, including people saved by earlier searches."""
         busy = self._busy
-        store = PeopleStore(self.database_var.get().strip())
+        store = PeopleStore(self.database_var.get())
         dialog = tk.Toplevel(self.root)
         style_toplevel(dialog)
         dialog.title("Add examples to a saved person" if attach else (
@@ -1520,7 +1398,7 @@ class PhotoSiftApp:
         organize = ttk.LabelFrame(tab, text="Sort into folders", padding=10)
         organize.pack(fill="x", pady=(8, 0))
         hint = ttk.Label(
-            organize, text="Preview the folder layout before copying or moving photos. Copy keeps the originals in place.",
+            organize, text="Preview the layout before copying or moving. Copy keeps the originals.",
             justify="left",
         )
         hint.pack(anchor="w", fill="x")
@@ -1535,21 +1413,23 @@ class PhotoSiftApp:
         danger = ttk.LabelFrame(tab, text="Delete reviewed files", padding=10)
         danger.pack(fill="x", pady=(8, 0))
         hint = ttk.Label(
-            danger, text="Mark photos for removal in Scan and review. Check the safety report before sending files to the Recycle Bin.",
+            danger, text="Mark photos in Scan and review, then check them before sending them to the Recycle Bin.",
             justify="left",
         )
         hint.pack(anchor="w", fill="x")
         self._wrap_to(hint, danger)
         ttk.Label(danger, text="Source folder").pack(anchor="w", pady=(8, 0))
-        self.deletion_source = ttk.Combobox(danger, state="readonly", values=())
-        self.deletion_source.pack(fill="x", pady=(4, 0))
+        source_row = ttk.Frame(danger)
+        source_row.pack(fill="x", pady=(4, 0))
+        self.deletion_source = ttk.Combobox(source_row, state="readonly", values=())
         self.deletion_source.bind(
             "<<ComboboxSelected>>", lambda _event: self._update_result_actions()
         )
         self.plan_button = ttk.Button(
-            danger, text="Review marked files...", command=self._start_deletion_plan
+            source_row, text="Review marked files...", command=self._start_deletion_plan
         )
-        self.plan_button.pack(anchor="w", pady=(8, 0))
+        self.plan_button.pack(side="right", padx=(8, 0))
+        self.deletion_source.pack(side="left", fill="x", expand=True)
 
     def _show_settings(self) -> None:
         dialog = tk.Toplevel(self.root)
@@ -1664,7 +1544,7 @@ class PhotoSiftApp:
     def _choose_reference(self) -> None:
         selected = choose_folder(
             title="Choose reference photo folder",
-            initialdir=self.reference_var.get().strip() or None,
+            initialdir=self.reference_var.get() or None,
             parent=self.root,
         )
         if selected:
@@ -1681,7 +1561,7 @@ class PhotoSiftApp:
             return
         selected = choose_folder(
             title="Choose photo folder to review",
-            initialdir=self.cleanup_var.get().strip() or None,
+            initialdir=self.cleanup_var.get() or None,
             parent=self.root,
         )
         if selected:
@@ -1792,7 +1672,7 @@ class PhotoSiftApp:
             self._update_completed_results(organize=bool(self.deletion_source.cget("values")))
 
     def _open_selected_folder(self, variable: tk.StringVar, label: str) -> None:
-        value = variable.get().strip()
+        value = variable.get()
         folder = Path(value).expanduser()
         if not value or not folder.is_dir():
             messagebox.showwarning(
@@ -1806,10 +1686,11 @@ class PhotoSiftApp:
                 command = ["open", str(folder)]
             else:
                 command = ["xdg-open", str(folder)]
-            subprocess.Popen(  # noqa: S603 - fixed executable and user-selected path
-                command,
-                start_new_session=True,
+            process = subprocess.Popen(
+                command, start_new_session=True, env=desktop_environment(),
             )
+            if sys.platform.startswith("linux"):
+                self._watch_opener(process, str(folder))
         except OSError as error:
             messagebox.showerror(
                 "Could not open folder", f"The file manager could not open it:\n{error}"
@@ -1898,11 +1779,11 @@ class PhotoSiftApp:
     def _start_enrollment(self) -> None:
         if self._busy:
             return
-        folder = self.reference_var.get().strip()
+        folder = self.reference_var.get()
         if not folder:
             messagebox.showwarning("Reference folder required", "Select a reference folder.")
             return
-        database = self.database_var.get().strip()
+        database = self.database_var.get()
         try:
             threshold, min_size = self._face_settings()
         except (ValueError, BackendUnavailableError) as error:
@@ -1973,7 +1854,7 @@ class PhotoSiftApp:
 
     def _refresh_clusters(self, run_id: int | None = None) -> None:
         try:
-            store = PeopleStore(self.database_var.get().strip())
+            store = PeopleStore(self.database_var.get())
             clusters = store.list_clusters(run_id)
             self._repeated_clusters = store.repeated_clusters(clusters[0].run_id) if clusters else {}
         except Exception as error:
@@ -2027,7 +1908,7 @@ class PhotoSiftApp:
                 "Select one or more detected groups to protect.",
             )
             return
-        store = PeopleStore(self.database_var.get().strip())
+        store = PeopleStore(self.database_var.get())
         label = self.person_label_var.get().strip() or None
         for cluster_id in selected:
             if cluster_id in self._repeated_clusters and self._repeated_clusters[cluster_id] is None:
@@ -2071,7 +1952,7 @@ class PhotoSiftApp:
 
     def _save_protected_clusters(self, selected: list[str], title: str) -> None:
         try:
-            person_id = PeopleStore(self.database_var.get().strip()).protect_clusters(
+            person_id = PeopleStore(self.database_var.get()).protect_clusters(
                 selected, label=self.person_label_var.get().strip() or None
             )
         except Exception as error:
@@ -2092,7 +1973,7 @@ class PhotoSiftApp:
             messagebox.showwarning("Select clusters", "Select one or more clusters.")
             return
         try:
-            PeopleStore(self.database_var.get().strip()).ignore_clusters(selected)
+            PeopleStore(self.database_var.get()).ignore_clusters(selected)
         except Exception as error:
             messagebox.showerror("Could not ignore clusters", str(error))
             return
@@ -2111,7 +1992,7 @@ class PhotoSiftApp:
         if item is None:
             return
         try:
-            examples = PeopleStore(self.database_var.get().strip()).cluster_face_examples(item)
+            examples = PeopleStore(self.database_var.get()).cluster_face_examples(item)
         except (OSError, sqlite3.Error):
             examples = ()
         for index, (path, face) in enumerate(examples):
@@ -2156,10 +2037,24 @@ class PhotoSiftApp:
             and not self._busy else "disabled"
         )
 
-    @staticmethod
-    def _report_bug() -> None:
+    def _watch_opener(self, process: subprocess.Popen, target: str) -> None:
+        status = process.poll()
+        if status is None:
+            self.root.after(250, self._watch_opener, process, target)
+        elif status:
+            messagebox.showerror(
+                "Could not open", f"Open this location manually:\n{target}", parent=self.root,
+            )
+
+    def _report_bug(self) -> None:
         url = "https://github.com/joyboy147/PhotoSift/issues/new"
         try:
+            if sys.platform.startswith("linux") and getattr(sys, "frozen", False):
+                process = subprocess.Popen(
+                    ["xdg-open", url], start_new_session=True, env=desktop_environment(),
+                )
+                self._watch_opener(process, url)
+                return
             if webbrowser.open(url):
                 return
         except (OSError, webbrowser.Error):
@@ -2212,7 +2107,7 @@ class PhotoSiftApp:
             return
         if self._busy:
             return
-        database = self.database_var.get().strip()
+        database = self.database_var.get()
         try:
             threshold, min_size = self._face_settings()
         except ValueError as error:
@@ -2704,7 +2599,7 @@ class PhotoSiftApp:
             ):
                 return
         try:
-            store = DecisionStore(self.database_var.get().strip())
+            store = DecisionStore(self.database_var.get())
             store.set_many((item.image for item in selected), decision)
         except Exception as error:
             messagebox.showerror("Could not save decision", str(error))
@@ -2721,7 +2616,7 @@ class PhotoSiftApp:
         if not self._confirm_batch_decision(len(selected), "Clear decisions"):
             return
         try:
-            store = DecisionStore(self.database_var.get().strip())
+            store = DecisionStore(self.database_var.get())
             store.clear_many(item.image for item in selected)
         except Exception as error:
             messagebox.showerror("Could not clear decision", str(error))
@@ -2754,7 +2649,7 @@ class PhotoSiftApp:
         if self._busy:
             return
         try:
-            saved = DecisionStore(self.database_var.get().strip()).load(
+            saved = DecisionStore(self.database_var.get()).load(
                 item.image for item in self._recommendations.values()
                 if item.image.path not in self._decisions
             )
@@ -2790,7 +2685,7 @@ class PhotoSiftApp:
         ):
             return
         try:
-            DecisionStore(self.database_var.get().strip()).clear_many(item.image for item in items)
+            DecisionStore(self.database_var.get()).clear_many(item.image for item in items)
         except Exception as error:
             messagebox.showerror("Could not clear decisions", str(error))
             return
@@ -2911,7 +2806,7 @@ class PhotoSiftApp:
         def choose_destination() -> None:
             selected = choose_folder(
                 title="Choose organized-photo destination",
-                initialdir=destination_var.get().strip() or None,
+                initialdir=destination_var.get() or None,
                 parent=dialog,
             )
             if selected:
@@ -2982,7 +2877,7 @@ class PhotoSiftApp:
         def begin() -> None:
             mode = mode_var.get()
             layout = layout_var.get()
-            destination = destination_var.get().strip()
+            destination = destination_var.get()
             roots = organize_roots
             if len(roots) > 1 and layout != "external":
                 messagebox.showwarning(
@@ -3097,7 +2992,7 @@ class PhotoSiftApp:
         def update_plan(*_args: object) -> None:
             external = layout_var.get() == "external"
             moving = mode_var.get() == "move"
-            destination = destination_var.get().strip()
+            destination = destination_var.get()
             if external:
                 location = destination or "Choose a separate destination folder."
             elif layout_var.get() == "root":
@@ -3159,9 +3054,13 @@ class PhotoSiftApp:
             "Organization partially completed" if result.failed or result.cancelled
             else "Organization completed"
         )
-        if folders:
+        try:
+            common = os.path.commonpath([str(folder.parent) for folder in folders]) if folders else ""
+        except ValueError:
+            # Windows paths on different drives have no common parent.
+            common = ""
+        if common:
             if messagebox.askyesno(title, f"{message}\n\nOpen the folder now?", parent=self.root):
-                common = os.path.commonpath([str(folder.parent) for folder in folders])
                 self._open_selected_folder(tk.StringVar(value=common), "output folder")
         else:
             messagebox.showinfo(title, message, parent=self.root)
@@ -3170,6 +3069,8 @@ class PhotoSiftApp:
             self._refresh_cleanup_queue()
             self._recommendations.clear()
             self._decisions.clear()
+            self._restored.clear()
+            self._update_restored_notice()
             self.deletion_source.configure(values=())
             self.deletion_source.set("")
             self._set_result_counts(0, 0, 0)
@@ -3435,7 +3336,7 @@ class PhotoSiftApp:
                 parent=self.root,
             )
             return
-        database = self.database_var.get().strip()
+        database = self.database_var.get()
 
         def create_plan() -> tuple[DeletionPlan, int]:
             plan = build_deletion_plan(folder, database, scope=frozenset(expected))
@@ -3535,7 +3436,7 @@ class PhotoSiftApp:
     def _refresh_plan_for_trash(
         self, displayed_plan: DeletionPlan, plan_window: tk.Toplevel
     ) -> None:
-        database = self.database_var.get().strip()
+        database = self.database_var.get()
         expected = {
             (item.image.path, item.image.content_hash) for item in displayed_plan.items
         }

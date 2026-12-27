@@ -1,9 +1,4 @@
-"""Selectable colour themes for the Tk/ttk GUI.
-
-The app always starts with the platform's default ("System default") look.
-"Light" and "Dark" are custom ttk themes the person can switch to from the
-Theme box at the top right.
-"""
+"""PhotoSift uses the native light theme or a custom dark theme."""
 
 from __future__ import annotations
 
@@ -13,6 +8,8 @@ import tkinter as tk
 from tkinter import ttk
 
 from PIL import Image, ImageDraw, ImageTk
+
+from photosift.desktop import desktop_environment
 
 SYSTEM = "system"
 LIGHT = "light"
@@ -332,10 +329,10 @@ def _system_prefers_dark() -> bool:
         if sys.platform.startswith("linux"):
             setting = subprocess.run(
                 ["gsettings", "get", "org.gnome.desktop.interface", "color-scheme"],
-                capture_output=True, text=True, timeout=0.5, check=False,
+                capture_output=True, text=True, timeout=0.5, check=False, env=desktop_environment(),
             )
             return setting.returncode == 0 and setting.stdout.strip().strip("'") == "prefer-dark"
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
         pass
     return False
 
